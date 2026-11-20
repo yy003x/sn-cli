@@ -2,13 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"github.com/yy003x/sn-cli/internal/infrastructure/layout"
 	"io"
-	"os"
 	"path/filepath"
 
-	"github.com/yy003x/hycli/internal/buildinfo"
-	"github.com/yy003x/hycli/internal/launch"
-	"github.com/yy003x/hycli/internal/profile"
+	"github.com/yy003x/sn-cli/internal/buildinfo"
+	"github.com/yy003x/sn-cli/internal/launch"
+	"github.com/yy003x/sn-cli/internal/profile"
 )
 
 func Run(args []string, stdout io.Writer) error {
@@ -22,21 +22,14 @@ func Run(args []string, stdout io.Writer) error {
 		_, err := io.WriteString(stdout, call.help)
 		return err
 	case actionVersion:
-		_, err := fmt.Fprintln(stdout, "hycli", buildinfo.Version)
+		_, err := fmt.Fprintln(stdout, "sn-cli", buildinfo.Version)
 		return err
 	}
-	home := os.Getenv("HYCLI_HOME")
-	if home == "" {
-		userHome, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		home = filepath.Join(userHome, ".hycli")
-	}
-	dir, err := filepath.Abs(filepath.Join(home, "configs"))
+	paths, err := layout.Resolve()
 	if err != nil {
 		return err
 	}
+	dir := paths.ConfigDir
 	switch call.action {
 	case actionLaunch:
 		if call.dryRun {

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/yy003x/hycli/internal/profile"
+	"github.com/yy003x/sn-cli/internal/profile"
 )
 
 func Prepare(p profile.Profile) (string, string, []string, error) {
@@ -74,6 +74,6 @@ func Run(p profile.Profile, noninteractive bool, extra []string) error {
 	if err := os.Chdir(cwd); err != nil {
 		return err
 	}
-	// exec 保留 stdin/stdout/stderr、TTY、信号和退出码；hycli 不成为常驻父进程。
+	// exec 保留 stdin/stdout/stderr、TTY、信号和退出码；sn-cli 不成为常驻父进程。
 	return syscall.Exec(command, append([]string{p.Command}, args...), env)
 }

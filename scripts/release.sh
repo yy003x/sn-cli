@@ -12,9 +12,9 @@ trap 'rm -rf "$stage"' EXIT HUP INT TERM
 for platform in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
   os=${platform%/*}
   arch=${platform#*/}
-  name="hycli-$version-$os-$arch"
+  name="sn-cli-$version-$os-$arch"
   mkdir "$stage/$name"
-  CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w -X github.com/yy003x/hycli/internal/buildinfo.Version=$version" -o "$stage/$name/hycli" ./cmd/hycli
+  CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w -X github.com/yy003x/sn-cli/internal/buildinfo.Version=$version" -o "$stage/$name/sn-cli" ./cmd/sn-cli
   cp README.md "$stage/$name/"
   tar -czf "$stage/$name.tar.gz" -C "$stage" "$name"
   rm -r "$stage/$name"

@@ -49,11 +49,11 @@ func (s store) dir(id string) (string, error) {
 	if !sessionID.MatchString(id) {
 		return "", fmt.Errorf("invalid session ID %q", id)
 	}
-	return filepath.Join(s.home, "sessions", id), nil
+	return filepath.Join(s.home, "protocol-sessions", id), nil
 }
 
 func (s store) create(id string) error {
-	if err := privateDir(filepath.Join(s.home, "sessions")); err != nil {
+	if err := privateDir(filepath.Join(s.home, "protocol-sessions")); err != nil {
 		return err
 	}
 	dir, err := s.dir(id)
@@ -137,8 +137,8 @@ func (s store) lock(id string) (*os.File, error) {
 }
 
 func (s store) socket(state Snapshot) (string, error) {
-	// Unix socket 路径有长度限制；元数据仍保存在 HYCLI_HOME，socket 放入独占的短路径目录。
-	root := filepath.Join("/tmp", fmt.Sprintf("hycli-%d", os.Getuid()))
+	// Unix socket 路径有长度限制；元数据仍保存在 SN_CLI_HOME，socket 放入独占的短路径目录。
+	root := filepath.Join("/tmp", fmt.Sprintf("sn-cli-%d", os.Getuid()))
 	if err := privateDir(root); err != nil {
 		return "", err
 	}

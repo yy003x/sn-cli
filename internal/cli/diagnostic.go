@@ -10,8 +10,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/yy003x/hycli/internal/launch"
-	"github.com/yy003x/hycli/internal/profile"
+	"github.com/yy003x/sn-cli/internal/infrastructure/envref"
+
+	"github.com/yy003x/sn-cli/internal/launch"
+	"github.com/yy003x/sn-cli/internal/profile"
+	"github.com/yy003x/sn-cli/pkg/command"
+	typed "github.com/yy003x/sn-cli/pkg/profile"
 )
 
 type readiness struct {
@@ -30,7 +34,38 @@ var reference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
 func inspect(dir, id string) (readiness, profile.Profile) {
 	r := readiness{ID: id, Source: filepath.Join(dir, id+".json")}
-	p, err := profile.Load(dir, id)
+	entry, err := typed.ReadEntry(dir, id)
+	if err != nil {
+		r.Error = err.Error()
+		return r, profile.Profile{}
+	}
+	if entry.Launcher == nil {
+		if entry.Command != nil {
+			r.CWD, err = os.Getwd()
+			if err == nil {
+				r.Executable, err = command.ResolveExecutable(*entry.Command, r.CWD, os.Environ())
+			}
+			r.SupportsExec = true
+		} else {
+			for _, v := range entry.Model.Headers {
+				for _, key := range envref.References(v) {
+					if os.Getenv(key) == "" {
+						r.MissingVariables = append(r.MissingVariables, key)
+					}
+				}
+			}
+			sort.Strings(r.MissingVariables)
+			if len(r.MissingVariables) > 0 {
+				err = fmt.Errorf("missing environment: %s", strings.Join(r.MissingVariables, ", "))
+			}
+		}
+		r.OK = err == nil
+		if err != nil {
+			r.Error = err.Error()
+		}
+		return r, profile.Profile{}
+	}
+	p := *entry.Launcher
 	if err == nil {
 		r.SupportsExec = p.ExecArgs != nil
 		r.Environment = map[string]string{}
@@ -111,7 +146,26 @@ func dryRun(dir string, call invocation, stdout io.Writer) error {
 	if !r.OK {
 		return fmt.Errorf("%s", r.Error)
 	}
-	argv, err := p.Argv(call.noninteractive, call.arguments)
+	var argv []string
+	var err error
+	if p.Command != "" {
+		argv, err = p.Argv(call.noninteractive, call.arguments)
+	} else {
+		entry, readErr := typed.ReadEntry(dir, call.id)
+		if readErr != nil {
+			return readErr
+		}
+		if entry.Command == nil {
+			return fmt.Errorf("profile %s requires sn-cli call", call.id)
+		}
+		inv, buildErr := previewCommand(*entry.Command, call.arguments, call.noninteractive)
+		if buildErr != nil {
+			return buildErr
+		}
+		argv = inv.Argv
+		r.CWD = inv.CWD
+		r.Executable = inv.Path
+	}
 	if err != nil {
 		return err
 	}

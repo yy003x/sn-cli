@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/yy003x/hycli/internal/launch"
-	"github.com/yy003x/hycli/internal/profile"
+	"github.com/yy003x/sn-cli/internal/launch"
+	"github.com/yy003x/sn-cli/internal/profile"
 )
 
 func Open(ctx context.Context, home, profileID, cwd string) (Snapshot, error) {
@@ -274,7 +274,7 @@ func List(ctx context.Context, home string) ([]Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(filepath.Join(s.home, "sessions"))
+	entries, err := os.ReadDir(filepath.Join(s.home, "protocol-sessions"))
 	if os.IsNotExist(err) {
 		return []Snapshot{}, nil
 	}

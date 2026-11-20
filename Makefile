@@ -3,15 +3,15 @@ VERSION ?= 0.2.0-dev
 
 .PHONY: build test check fmt install release
 build:
-	go build -trimpath -ldflags '-X github.com/yy003x/hycli/internal/buildinfo.Version=$(VERSION)' -o build/hycli ./cmd/hycli
+	go build -trimpath -ldflags '-X github.com/yy003x/sn-cli/internal/buildinfo.Version=$(VERSION)' -o build/sn-cli ./cmd/sn-cli
 test:
 	go test ./...
 check:
-	test -z "$$(gofmt -l cmd internal)"
+	test -z "$$(gofmt -l cmd internal pkg)"
 	go vet ./...
 	go test -race ./...
 fmt:
-	gofmt -w cmd internal
+	gofmt -w cmd internal pkg
 install: build
 	PREFIX='$(PREFIX)' sh scripts/install.sh
 release:

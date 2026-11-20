@@ -41,7 +41,7 @@ func parse(args []string) (invocation, error) {
 	switch args[0] {
 	case "--version":
 		if len(args) != 1 {
-			return invocation{}, fmt.Errorf("usage: hycli --version")
+			return invocation{}, fmt.Errorf("usage: sn-cli --version")
 		}
 		return invocation{action: actionVersion}, nil
 	case "exec":
@@ -53,9 +53,9 @@ func parse(args []string) (invocation, error) {
 	case "session":
 		return parseSession(args[1:])
 	case "help":
-		return invocation{}, fmt.Errorf("help is no longer a command; use hycli --help")
+		return invocation{}, fmt.Errorf("help is no longer a command; use sn-cli --help")
 	case "preview":
-		return invocation{}, fmt.Errorf("preview is no longer a command; use hycli --dry-run <id> or hycli exec --dry-run <id>")
+		return invocation{}, fmt.Errorf("preview is no longer a command; use sn-cli --dry-run <id> or sn-cli exec --dry-run <id>")
 	default:
 		return parseLaunch(args, false)
 	}
@@ -63,9 +63,9 @@ func parse(args []string) (invocation, error) {
 
 func parseLaunch(args []string, noninteractive bool) (invocation, error) {
 	call := invocation{action: actionLaunch, noninteractive: noninteractive}
-	command, help := "hycli", usage
+	command, help := "sn-cli", usage
 	if noninteractive {
-		command, help = "hycli exec", execUsage
+		command, help = "sn-cli exec", execUsage
 	}
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		switch args[0] {
@@ -108,23 +108,23 @@ func parseProfiles(args []string) (invocation, error) {
 	case "check":
 		call.action, help = actionProfileCheck, profileCheckUsage
 	default:
-		return invocation{}, fmt.Errorf("unknown profile command %q; see hycli profile --help", args[0])
+		return invocation{}, fmt.Errorf("unknown profile command %q; see sn-cli profile --help", args[0])
 	}
 	var ids []string
 	for _, arg := range args[1:] {
 		if arg == "" {
-			return invocation{}, fmt.Errorf("profile ID cannot be empty; see hycli profile %s --help", args[0])
+			return invocation{}, fmt.Errorf("profile ID cannot be empty; see sn-cli profile %s --help", args[0])
 		}
 		if arg == "--help" {
 			return invocation{action: actionHelp, help: help}, nil
 		}
 		if strings.HasPrefix(arg, "-") {
-			return invocation{}, fmt.Errorf("unknown option %q; see hycli profile %s --help", arg, args[0])
+			return invocation{}, fmt.Errorf("unknown option %q; see sn-cli profile %s --help", arg, args[0])
 		}
 		ids = append(ids, arg)
 	}
 	if len(ids) > 1 || (call.action == actionProfileList && len(ids) != 0) || (call.action == actionProfileShow && len(ids) != 1) {
-		return invocation{}, fmt.Errorf("invalid arguments; see hycli profile %s --help", args[0])
+		return invocation{}, fmt.Errorf("invalid arguments; see sn-cli profile %s --help", args[0])
 	}
 	if len(ids) == 1 {
 		call.id = ids[0]
@@ -143,16 +143,16 @@ func parseDoctor(args []string) (invocation, error) {
 			call.jsonOutput = true
 		default:
 			if arg == "" {
-				return invocation{}, fmt.Errorf("profile ID cannot be empty; see hycli doctor --help")
+				return invocation{}, fmt.Errorf("profile ID cannot be empty; see sn-cli doctor --help")
 			}
 			if strings.HasPrefix(arg, "-") {
-				return invocation{}, fmt.Errorf("unknown option %q; see hycli doctor --help", arg)
+				return invocation{}, fmt.Errorf("unknown option %q; see sn-cli doctor --help", arg)
 			}
 			ids = append(ids, arg)
 		}
 	}
 	if len(ids) > 1 {
-		return invocation{}, fmt.Errorf("expected at most one profile ID; see hycli doctor --help")
+		return invocation{}, fmt.Errorf("expected at most one profile ID; see sn-cli doctor --help")
 	}
 	if len(ids) == 1 {
 		call.id = ids[0]

@@ -11,16 +11,19 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/yy003x/hycli/internal/session"
+	"github.com/yy003x/sn-cli/internal/session"
 )
 
-const sessionUsage = `Usage: hycli session <command>
+const sessionUsage = `Usage: sn-cli session <command>
 
 Manage local agent processes using profiles with a session configuration.
 
 Commands:
   open [--cwd <dir>] <profile>          Start a worker and a new native session
-  list                                List managed sessions, including stopped ones
+  list                                List Pi/Codex protocol workers, including stopped ones
+  exec|call <profile> [options]       Run a file-backed managed session
+  list --interface managed            List file-backed sessions
+  show|messages|events|logs|executions|execution|reconcile|configure|export|delete|gc
   status <id>                         Inspect process, turn and pending input state
   send [--wait] <id> [--] <prompt>      Send one text prompt; busy sessions reject it
   attach [--after <sequence>] <id>      Replay buffered events and watch live output
@@ -58,7 +61,7 @@ func sessionHelp(command string) (string, int) {
 		detail = "Watch structured events, not the original TUI. A bounded in-memory buffer supports reconnects; events.gap reports missing older output. Ctrl-C detaches without cancelling the turn."
 	case "respond":
 		usage = "respond <id> <request-id> <json>"
-		detail = "Reply to input.required using its hycli request ID and a native response JSON object. Pi confirm: {\"confirmed\":true}; Codex approval: {\"decision\":\"accept\"}. Unanswered requests are cancelled after at most five minutes, never approved automatically."
+		detail = "Reply to input.required using its sn-cli request ID and a native response JSON object. Pi confirm: {\"confirmed\":true}; Codex approval: {\"decision\":\"accept\"}. Unanswered requests are cancelled after at most five minutes, never approved automatically."
 		count = 3
 	case "interrupt":
 		usage = "interrupt <id>"
@@ -72,7 +75,7 @@ func sessionHelp(command string) (string, int) {
 	default:
 		return "", 0
 	}
-	return "Usage: hycli session " + usage + "\n\n" + detail + "\n\nOptions:\n  --help  Show this help without reading configuration\n", count
+	return "Usage: sn-cli session " + usage + "\n\n" + detail + "\n\nOptions:\n  --help  Show this help without reading configuration\n", count
 }
 
 func parseSession(args []string) (invocation, error) {
@@ -81,7 +84,7 @@ func parseSession(args []string) (invocation, error) {
 	}
 	help, count := sessionHelp(args[0])
 	if help == "" {
-		return invocation{}, fmt.Errorf("unknown session command %q; see hycli session --help", args[0])
+		return invocation{}, fmt.Errorf("unknown session command %q; see sn-cli session --help", args[0])
 	}
 	call := invocation{action: actionSession, sessionCommand: args[0]}
 	args = args[1:]
@@ -111,7 +114,7 @@ func parseSession(args []string) (invocation, error) {
 			}
 			args = args[1:]
 		default:
-			return invocation{}, fmt.Errorf("unknown option %q; see hycli session %s --help", args[0], call.sessionCommand)
+			return invocation{}, fmt.Errorf("unknown option %q; see sn-cli session %s --help", args[0], call.sessionCommand)
 		}
 		args = args[1:]
 	}
@@ -119,7 +122,7 @@ func parseSession(args []string) (invocation, error) {
 		args = append([]string{args[0]}, args[2:]...)
 	}
 	if len(args) != count {
-		return invocation{}, fmt.Errorf("invalid arguments; see hycli session %s --help", call.sessionCommand)
+		return invocation{}, fmt.Errorf("invalid arguments; see sn-cli session %s --help", call.sessionCommand)
 	}
 	if count > 0 {
 		call.id = args[0]

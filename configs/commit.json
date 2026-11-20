@@ -1,0 +1,19 @@
+{
+  "type": "cli",
+  "command": "codex",
+  "model": "gpt-6-luna",
+  "effort": "medium",
+  "args": [
+    "--sandbox",
+    "danger-full-access",
+    "--ask-for-approval",
+    "never",
+    "--ignore-user-config",
+    "--ephemeral",
+    "--color",
+    "never"
+  ],
+  "env": {
+    "CODEX_HOME": "${HOME}/.codex-ait"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "type": "cli",
+  "command": "codex",
+  "model": "gpt-6-astra",
+  "effort": "max",
+  "args": [
+    "--no-daemon",
+    "--search",
+    "--sandbox",
+    "danger-full-access",
+    "--ask-for-approval",
+    "never",
+    "--skip-git-repo-check",
+    "--ignore-user-config",
+    "--ephemeral",
+    "--color",
+    "never"
+  ],
+  "env": {
+    "CODEX_HOME": "${HOME}/.codex-ait"
+  }
+}

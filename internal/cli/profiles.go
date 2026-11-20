@@ -7,7 +7,10 @@ import (
 	"io"
 	"strings"
 
-	"github.com/yy003x/hycli/internal/profile"
+	"github.com/yy003x/sn-cli/internal/profile"
+	"github.com/yy003x/sn-cli/pkg/command"
+	"github.com/yy003x/sn-cli/pkg/model"
+	typed "github.com/yy003x/sn-cli/pkg/profile"
 )
 
 func listProfiles(dir string, stdout io.Writer) error {
@@ -24,9 +27,22 @@ func listProfiles(dir string, stdout io.Writer) error {
 }
 
 func showProfile(dir, id string, stdout io.Writer) error {
-	p, err := profile.Load(dir, id)
+	entry, err := typed.ReadEntry(dir, id)
 	if err != nil {
 		return err
+	}
+	var p any = entry.Launcher
+	if entry.Command != nil {
+		p = struct {
+			Type typed.Kind `json:"type"`
+			*command.Profile
+		}{entry.Kind, entry.Command}
+	}
+	if entry.Model != nil {
+		p = struct {
+			Type typed.Kind `json:"type"`
+			*model.Profile
+		}{entry.Kind, entry.Model}
 	}
 	// 展示声明，不解析环境变量，避免把已解析凭据打印到终端。
 	encoder := json.NewEncoder(stdout)
@@ -48,7 +64,7 @@ func checkProfiles(dir, id string, stdout io.Writer) error {
 	}
 	var failures []string
 	for _, id := range ids {
-		if _, err := profile.Load(dir, id); err != nil {
+		if _, err := typed.ReadEntry(dir, id); err != nil {
 			failures = append(failures, id+": "+err.Error())
 		} else if _, err := fmt.Fprintf(stdout, "%s: ok\n", id); err != nil {
 			return err

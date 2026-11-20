@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/yy003x/hycli/internal/buildinfo"
+	"github.com/yy003x/sn-cli/internal/buildinfo"
 )
 
 type codexAdapter struct{}
@@ -23,7 +23,7 @@ func codexCall(ctx context.Context, p *peer, method string, params any) (json.Ra
 }
 
 func (codexAdapter) initialize(ctx context.Context, p *peer, cwd string, previous NativeSession) (NativeSession, error) {
-	_, err := codexCall(ctx, p, "initialize", map[string]any{"clientInfo": map[string]string{"name": "hycli", "version": buildinfo.Version}})
+	_, err := codexCall(ctx, p, "initialize", map[string]any{"clientInfo": map[string]string{"name": "sn-cli", "version": buildinfo.Version}})
 	if err != nil {
 		return NativeSession{}, err
 	}

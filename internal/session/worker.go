@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/yy003x/hycli/internal/launch"
-	"github.com/yy003x/hycli/internal/profile"
+	"github.com/yy003x/sn-cli/internal/launch"
+	"github.com/yy003x/sn-cli/internal/profile"
 )
 
 type worker struct {
@@ -310,7 +310,7 @@ func (w *worker) onMessage(raw json.RawMessage) {
 		}
 		peer := w.peer
 		go func() {
-			if err := peer.write(map[string]any{"id": observed.UnsupportedID, "error": map[string]any{"code": -32601, "message": "hycli does not support this client request"}}); err != nil {
+			if err := peer.write(map[string]any{"id": observed.UnsupportedID, "error": map[string]any{"code": -32601, "message": "sn-cli does not support this client request"}}); err != nil {
 				w.fail(err)
 			}
 		}()

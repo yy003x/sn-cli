@@ -1,11 +1,11 @@
-# Hycli
+# sn-cli
 
 本仓是本地 AI 工具配置启动器与外部 Agent 会话控制器。
 普通启动负责 argv、env、cwd 和进程替换；session 模式每个会话使用一个 Go worker，
 通过私有 Unix socket 控制 Pi RPC 或 Codex App Server，保存生命周期和原生会话映射。
-不实现模型调用、Agent 循环或工具执行，不复制原生对话历史，不引入全局 daemon、HTTP 或任务数据库。
-hycode 与 codex、claude、pi 一样，只是配置中的外部可执行文件，无源码依赖。
-用户配置位于 HYCLI_HOME/configs，默认 ~/.hycli/configs；不读取或修改 ~/.sn。
+带 type 的 CLI/API Profile、模型单次调用、OAuth 和文件型 managed Session 由本仓维护。原生进程控制记录单独保存；后台服务、SQLite 队列、tmux 和 durable Agent 暂缓。
+sn-code 与 codex、claude、pi 一样，只是配置中的外部可执行文件，无源码依赖。
+用户配置位于 SN_CLI_HOME/configs，默认 ~/.sn/configs。
 Go 标准库优先，普通 argv 不经 shell 展开，环境变量引用在启动时解析。
 session.args 独立于 args/interactiveArgs/execArgs；adapter 补充协议启动参数。
 同一会话只执行一个任务；必须等待原生终态事件，不能把接受请求当作任务完成。

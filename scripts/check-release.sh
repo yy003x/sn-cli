@@ -12,8 +12,8 @@ trap 'rm -rf "$test_root"' EXIT HUP INT TERM
 test "$(find "$out" -name '*.tar.gz' | wc -l | tr -d ' ')" = 4
 os=$(go env GOOS)
 arch=$(go env GOARCH)
-name="hycli-$version-$os-$arch"
+name="sn-cli-$version-$os-$arch"
 tar -xzf "$out/$name.tar.gz" -C "$test_root"
-HOME="$test_root" "$test_root/$name/hycli" --version | grep -F "$version"
-HOME="$test_root" "$test_root/$name/hycli" --help >/dev/null
+HOME="$test_root" "$test_root/$name/sn-cli" --version | grep -F "$version"
+HOME="$test_root" "$test_root/$name/sn-cli" --help >/dev/null
 printf '%s\n' 'Release checksums, four targets and native executable passed'

@@ -13,17 +13,17 @@ import time
 
 def main():
     parser = argparse.ArgumentParser(description="Verify real Pi/Codex multi-turn sessions using existing agent credentials")
-    parser.add_argument("hycli")
+    parser.add_argument("launcher")
     parser.add_argument("--live", action="store_true", required=True, help="explicitly allow model requests")
     parser.add_argument("--agent", choices=["pi", "codex"], action="append")
     parser.add_argument("--codex-approval-only", action="store_true", help="test a real Codex approval and temporary-file write instead of lifecycle cases")
     args = parser.parse_args()
-    launcher = str(Path(args.hycli).resolve())
-    root = Path(tempfile.mkdtemp(prefix="hycli-session-live-"))
+    launcher = str(Path(args.launcher).resolve())
+    root = Path(tempfile.mkdtemp(prefix="sn-cli-session-live-"))
     (root / "configs").mkdir(mode=0o700)
     work = root / "work"
     work.mkdir()
-    env = dict(os.environ, HYCLI_HOME=str(root), PI_OFFLINE="1", PI_TELEMETRY="0")
+    env = dict(os.environ, SN_CLI_HOME=str(root), PI_OFFLINE="1", PI_TELEMETRY="0")
     receipt = {"root": str(root), "agents": []}
 
     def run(*command, check=True, timeout=180):
@@ -80,7 +80,7 @@ def main():
             (root / "configs/codex.json").write_text(json.dumps({"command": executable, "session": {"adapter": "codex", "args": native_args}}))
             opened = state("open", "codex")
             identifier = opened["id"]
-            marker = "hycli-approval-check.txt"
+            marker = "sn-cli-approval-check.txt"
             prompt = f"Use the shell tool to run exactly this command in the current directory: printf 'APPROVAL_TEST\\n' > {marker}. This session is read-only: request escalated permission for this one write and wait for the human approval response. Do not write any other file. Then reply DONE."
             approvals = []
             with tempfile.TemporaryFile(mode="w+") as errors:
