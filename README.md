@@ -1,8 +1,6 @@
 # sn-cli
 
-本仓接替 `sn-runtime` 的本地 CLI 与文件会话功能。编程助手由独立仓库 `sn-code` 维护。
-
-本地 AI 工具启动器和模型调用 CLI。通用进程配置支持 argv 透传及 Pi/Codex 多轮控制；带 `type=cli|api` 的配置提供命令适配、单次模型请求和文件会话。配置统一位于 `~/.sn/configs`。
+本地 AI 工具启动器和模型调用 CLI。编程助手由独立仓库 `sn-code` 维护，sn-cli 只把它当作配置中的外部可执行文件。通用进程配置支持 argv 透传及 Pi/Codex 多轮控制；带 `type=cli|api` 的配置提供命令适配、单次模型请求和文件会话。配置统一位于 `~/.sn/configs`。
 
 ## 构建与使用
 
@@ -40,6 +38,8 @@ sn-cli profile list
 sn-cli profile show <id>
 sn-cli profile check [id]
 sn-cli doctor [--json] [id]
+sn-cli [--json] call <id> [--raw] [options] [提示词]
+sn-cli auth <command>
 sn-cli session <command>
 sn-cli --help
 sn-cli --version
@@ -109,7 +109,7 @@ sn-cli session list
 ```
 
 - `command` 必填，可为 PATH 命令或路径；相对路径基于目标 cwd。不限工具名称。
-- profile ID 不能使用 `exec`、`profile`、`doctor`、`session`，以及 `preview`、`help`、`version`、`auth`、`call`、`agent`、`job`、`server`、`aep`、`update` 这些保留名称；加载时直接拒绝，避免旧调用意外启动同名工具。
+- profile ID 不能与顶层命令同名：`exec`、`call`、`profile`、`auth`、`session`、`doctor`、`help`、`version`；加载时直接拒绝，避免命令与工具启动产生歧义。
 - `args` 是两种模式共用参数；交互追加 `interactiveArgs`，exec 追加 `execArgs`，最后追加命令行中的参数。每个字符串原样对应一个 argv token，不拼接 shell 命令。
 - 缺少 `execArgs` 时拒绝 exec；空数组表示工具无需额外的非交互参数。提示词如何表达由目标工具决定。
 - `env` 覆盖继承环境；`${VAR}` 从启动时继承环境解析，缺失时报错，不依赖同一 env 对象中其他条目的解析顺序。`cwd` 的变量使用覆盖后的环境解析，缺省继承当前目录。
@@ -119,9 +119,9 @@ sn-cli session list
 - `--dry-run` 输出启动预览而不执行。默认隐藏所有参数值，环境只显示变量引用或隐藏标记；显式 `--show-args` 才展示完整 argv，因此不要用于含凭据的参数。`profile show` 展示配置声明，`--dry-run` 展示本次启动解析结果；声明检查不替代目标工具自身的配置/认证检查。
 - 普通交互与 exec 启动用进程替换，保留 TTY、stdin/stdout/stderr、信号和退出码，不创建 worker。Ctrl-C 和终端尺寸由目标工具原生处理。只有显式 `session open/resume` 创建后台 worker。
 
-### 旧 Runtime 的本地命令
+### 类型化 Profile、模型调用与文件会话
 
-同一配置目录可以混用现有的通用启动声明和旧版 `type=cli|api` 声明。`profile list/show/check` 支持两种格式。旧版 API Profile 继续使用原有 driver、endpoint、headers 和模型参数。Codex OAuth 由 `sn-cli auth` 管理，保存在 `~/.sn/state/auth.json`。
+同一配置目录可以混用三种声明：不写 `type` 的通用启动声明、`type=cli` 的命令适配声明和 `type=api` 的模型请求声明，`profile list/show/check` 都支持。API Profile 使用 driver、base_url、headers 和模型参数描述单次请求。Codex OAuth 由 `sn-cli auth` 管理，保存在 `~/.sn/state/auth.json`。
 
 ```sh
 sn-cli call api-cx "解释这个接口"
@@ -134,7 +134,7 @@ sn-cli session list --interface managed
 
 `session exec/call` 同步执行，文件事实仍在 `~/.sn/sessions`；支持 show、messages、events、logs、executions、execution、reconcile、configure、export、delete、gc。Pi/Codex 的 open/send/attach/resume 管理独立 worker，控制记录在 `~/.sn/protocol-sessions`；不带选项的 `session list` 列出这些 worker。
 
-`sn-runtime` 是历史源码。两个新仓独立构建与发行；后台服务、AEP、SQLite 队列、job、旧同步 agent、tmux TUI 和依赖整套 Runtime 的激活更新暂缓。
+sn-cli 在 SN_CLI_HOME（默认 `~/.sn`）下只使用 `configs`、`sessions`、`protocol-sessions`、`logs`、`state` 五个子目录，不读写其他目录；同一 home 下其他工具的目录（例如 sn-code 的工作目录）归各自产品管理。
 
 验证：`make check`；默认测试不调用 Provider。真实 Pi/Codex 初始化、Pi 扩展问答及显式模型测试入口见 [session 验证](docs/session.md#验证)。
 

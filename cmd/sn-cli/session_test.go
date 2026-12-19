@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yy003x/sn-cli/internal/session"
+	"github.com/yy003x/sn-cli/internal/application/nativesession"
 )
 
 func TestSessionCommandHelpAndProfileValidation(t *testing.T) {
@@ -55,13 +55,13 @@ func TestSessionRealPiInput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	var reply session.Reply
+	var reply nativesession.Reply
 	if err := json.Unmarshal(out, &reply); err != nil {
 		t.Fatal(err)
 	}
 	id := reply.Session.ID
 	t.Cleanup(func() {
-		if _, err := session.Do(context.Background(), home, id, session.Request{Method: "close"}); err != nil {
+		if _, err := nativesession.Do(context.Background(), home, id, nativesession.Request{Method: "close"}); err != nil {
 			t.Error(err)
 		}
 		checkWorkerRaceLog(t, home)
@@ -73,7 +73,7 @@ func TestSessionRealPiInput(t *testing.T) {
 		inputReady := make(chan struct{}, 1)
 		done := make(chan error, 1)
 		go func() {
-			done <- session.Stream(sendCtx, home, id, session.Request{Method: "send", Prompt: "/rpc-input", Wait: true}, func(reply session.Reply) error {
+			done <- nativesession.Stream(sendCtx, home, id, nativesession.Request{Method: "send", Prompt: "/rpc-input", Wait: true}, func(reply nativesession.Reply) error {
 				if reply.Event != nil && reply.Event.Type == "input.required" {
 					inputReady <- struct{}{}
 				}
@@ -87,23 +87,23 @@ func TestSessionRealPiInput(t *testing.T) {
 			<-done
 			t.Fatal("input request must stream before native prompt acknowledgement")
 		}
-		state, err := session.Status(context.Background(), home, id)
+		state, err := nativesession.Status(context.Background(), home, id)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if state.State != "waiting_input" || len(state.Pending) != 1 {
 			t.Fatalf("input was not exposed: %+v", state)
 		}
-		if _, err := session.Do(context.Background(), home, id, session.Request{Method: "send", Prompt: "must not be queued"}); err == nil {
+		if _, err := nativesession.Do(context.Background(), home, id, nativesession.Request{Method: "send", Prompt: "must not be queued"}); err == nil {
 			t.Fatal("busy session accepted a second prompt")
 		}
 		watchCtx, cancel := context.WithCancel(context.Background())
-		_ = session.Stream(watchCtx, home, id, session.Request{Method: "attach"}, func(reply session.Reply) error { cancel(); return nil })
-		state, err = session.Status(context.Background(), home, id)
+		_ = nativesession.Stream(watchCtx, home, id, nativesession.Request{Method: "attach"}, func(reply nativesession.Reply) error { cancel(); return nil })
+		state, err = nativesession.Status(context.Background(), home, id)
 		if err != nil || state.State != "waiting_input" {
 			t.Fatalf("observer detach changed task: %+v %v", state, err)
 		}
-		if _, err := session.Do(context.Background(), home, id, session.Request{Method: "respond", RequestID: state.Pending[0].ID, Response: json.RawMessage(`{"confirmed":true}`)}); err == nil {
+		if _, err := nativesession.Do(context.Background(), home, id, nativesession.Request{Method: "respond", RequestID: state.Pending[0].ID, Response: json.RawMessage(`{"confirmed":true}`)}); err == nil {
 			t.Fatal("invalid input response accepted")
 		}
 		out, err := command(home, "session", "respond", id, state.Pending[0].ID, response).CombinedOutput()
@@ -123,7 +123,7 @@ func TestSessionRealPiInput(t *testing.T) {
 		if !bytes.Contains(output.Bytes(), []byte(`"state":"handled"`)) {
 			t.Fatalf("extension command was not marked handled: %s", &output)
 		}
-		if _, err := session.Do(context.Background(), home, id, session.Request{Method: "respond", RequestID: state.Pending[0].ID, Response: json.RawMessage(response)}); err == nil {
+		if _, err := nativesession.Do(context.Background(), home, id, nativesession.Request{Method: "respond", RequestID: state.Pending[0].ID, Response: json.RawMessage(response)}); err == nil {
 			t.Fatal("stale input response accepted")
 		}
 	}
@@ -163,7 +163,7 @@ func TestSessionRealProtocolLifecycle(t *testing.T) {
 					return
 				}
 				var list struct {
-					Sessions []session.Snapshot `json:"sessions"`
+					Sessions []nativesession.Snapshot `json:"sessions"`
 				}
 				if err := json.Unmarshal(out, &list); err != nil {
 					t.Error(err)
@@ -186,7 +186,7 @@ func TestSessionRealProtocolLifecycle(t *testing.T) {
 				}
 				return
 			}
-			var opened session.Reply
+			var opened nativesession.Reply
 			if err := json.Unmarshal(out, &opened); err != nil {
 				t.Fatal(err)
 			}
@@ -198,7 +198,7 @@ func TestSessionRealProtocolLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var current session.Reply
+			var current nativesession.Reply
 			if err := json.Unmarshal(out, &current); err != nil {
 				t.Fatal(err)
 			}

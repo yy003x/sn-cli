@@ -1,7 +1,6 @@
 package layout
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,32 +9,14 @@ import (
 
 const HomeEnv = "SN_CLI_HOME"
 
+// Paths 只列出 sn-cli 自己读写的目录；home 下的其他子目录不属于本产品。
 type Paths struct {
-	Home              string
-	BinDir            string
-	Binary            string
-	ServerBinary      string
-	ConfigDir         string
-	ToolsDir          string
-	RuntimeConfigFile string
-	ResourcesDir      string
-	SchemaDir         string
-	SessionsDir       string
-	LogsDir           string
-	StateDir          string
-	AuthFile          string
-	RunDBFile         string
-	ServerPIDFile     string
-	ServerLogFile     string
-	ServerLeaseFile   string
-	ServerLockFile    string
-	UpdateStateFile   string
-	TmpDir            string
-	TmuxLockFile      string
-	TmuxManifestDir   string
-	TmuxConfigFile    string
-	TmuxSocketDir     string
-	TmuxSocketFile    string
+	Home        string
+	ConfigDir   string
+	SessionsDir string
+	LogsDir     string
+	StateDir    string
+	AuthFile    string
 }
 
 func Resolve() (Paths, error) {
@@ -53,7 +34,7 @@ func Resolve() (Paths, error) {
 func FromHome(home string) (Paths, error) {
 	home = strings.TrimSpace(home)
 	if home == "" {
-		return Paths{}, fmt.Errorf("runtime home is required")
+		return Paths{}, fmt.Errorf("sn-cli home is required")
 	}
 	if home == "~" || strings.HasPrefix(home, "~/") {
 		userHome, err := os.UserHomeDir()
@@ -68,52 +49,25 @@ func FromHome(home string) (Paths, error) {
 	}
 	absolute, err := CanonicalHome(home)
 	if err != nil {
-		return Paths{}, fmt.Errorf("resolve runtime home %q: %w", home, err)
+		return Paths{}, fmt.Errorf("resolve sn-cli home %q: %w", home, err)
 	}
-	resourcesDir := filepath.Join(absolute, "resources")
 	stateDir := filepath.Join(absolute, "state")
-	tmuxSocketDir := filepath.Join(
-		"/tmp", fmt.Sprintf("sn-cli-tmux-%d", os.Getuid()),
-	)
-	homeDigest := fmt.Sprintf("%x", sha256.Sum256([]byte(absolute)))
 	return Paths{
-		Home: absolute, BinDir: filepath.Join(absolute, "bin"),
-		Binary:            filepath.Join(absolute, "bin", "sn-cli"),
-		ServerBinary:      filepath.Join(absolute, "bin", "sn-server"),
-		ConfigDir:         filepath.Join(absolute, "configs"),
-		ToolsDir:          filepath.Join(absolute, "tools"),
-		RuntimeConfigFile: filepath.Join(absolute, "runtime.json"),
-		ResourcesDir:      resourcesDir,
-		SchemaDir:         filepath.Join(resourcesDir, "schema"),
-		SessionsDir:       filepath.Join(absolute, "sessions"),
-		LogsDir:           filepath.Join(absolute, "logs"),
-		StateDir:          stateDir,
-		AuthFile:          filepath.Join(stateDir, "auth.json"),
-		RunDBFile:         filepath.Join(stateDir, "runtime.db"),
-		ServerPIDFile:     filepath.Join(stateDir, "sn-server.pid"),
-		ServerLogFile:     filepath.Join(absolute, "logs", "sn-server.log"),
-		ServerLeaseFile:   filepath.Join(stateDir, "sn-server.lease.lock"),
-		ServerLockFile:    filepath.Join(stateDir, "sn-server.lifecycle.lock"),
-		UpdateStateFile:   filepath.Join(stateDir, "update.json"),
-		TmpDir:            filepath.Join(absolute, "tmp"),
-		TmuxLockFile:      filepath.Join(stateDir, "tmux.lock"),
-		TmuxManifestDir:   filepath.Join(absolute, "tmp", "tmux"),
-		TmuxConfigFile:    filepath.Join(resourcesDir, "tmux.conf"),
-		TmuxSocketDir:     tmuxSocketDir,
-		TmuxSocketFile: filepath.Join(
-			tmuxSocketDir, homeDigest[:16]+".sock",
-		),
+		Home:        absolute,
+		ConfigDir:   filepath.Join(absolute, "configs"),
+		SessionsDir: filepath.Join(absolute, "sessions"),
+		LogsDir:     filepath.Join(absolute, "logs"),
+		StateDir:    stateDir,
+		AuthFile:    filepath.Join(stateDir, "auth.json"),
 	}, nil
 }
 
-// CanonicalHome resolves an existing Runtime home (or its nearest existing
-// ancestor) before appending a missing suffix. It rejects a home that is
-// itself a symlink so every process derives the same state and Tmux identity
-// without allowing a caller to redirect the managed root.
+// CanonicalHome 先解析已存在的 home（或最近的已存在祖先）再拼接缺失部分，
+// 保证所有进程得到同一个状态根；home 本身是软链接时拒绝，避免调用方把受管目录重定向到别处。
 func CanonicalHome(home string) (string, error) {
 	home = strings.TrimSpace(home)
 	if home == "" {
-		return "", fmt.Errorf("runtime home is required")
+		return "", fmt.Errorf("sn-cli home is required")
 	}
 	absolute, err := filepath.Abs(home)
 	if err != nil {
@@ -122,7 +76,7 @@ func CanonicalHome(home string) (string, error) {
 	absolute = filepath.Clean(absolute)
 	if info, statErr := os.Lstat(absolute); statErr == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("runtime home must not be a symlink")
+			return "", fmt.Errorf("sn-cli home must not be a symlink")
 		}
 		resolved, resolveErr := filepath.EvalSymlinks(absolute)
 		if resolveErr != nil {
@@ -137,7 +91,7 @@ func CanonicalHome(home string) (string, error) {
 	for {
 		parent := filepath.Dir(ancestor)
 		if parent == ancestor {
-			return "", fmt.Errorf("runtime home has no existing ancestor")
+			return "", fmt.Errorf("sn-cli home has no existing ancestor")
 		}
 		suffix = append(suffix, filepath.Base(ancestor))
 		ancestor = parent
@@ -145,7 +99,7 @@ func CanonicalHome(home string) (string, error) {
 		if statErr == nil {
 			if info.Mode()&os.ModeSymlink == 0 && !info.IsDir() {
 				return "", fmt.Errorf(
-					"runtime home parent is not a directory: %s", ancestor,
+					"sn-cli home parent is not a directory: %s", ancestor,
 				)
 			}
 			resolved, resolveErr := filepath.EvalSymlinks(ancestor)
@@ -155,7 +109,7 @@ func CanonicalHome(home string) (string, error) {
 			resolvedInfo, statErr := os.Stat(resolved)
 			if statErr != nil || !resolvedInfo.IsDir() {
 				return "", fmt.Errorf(
-					"runtime home parent is not a directory: %s", resolved,
+					"sn-cli home parent is not a directory: %s", resolved,
 				)
 			}
 			ancestor = resolved
@@ -169,17 +123,4 @@ func CanonicalHome(home string) (string, error) {
 		ancestor = filepath.Join(ancestor, suffix[index])
 	}
 	return filepath.Clean(ancestor), nil
-}
-
-func (p Paths) Ensure() error {
-	for _, dir := range []string{
-		p.Home, p.BinDir, p.ConfigDir, p.ToolsDir, p.ResourcesDir,
-		p.SchemaDir, p.SessionsDir, p.LogsDir, p.StateDir, p.TmpDir,
-		p.TmuxManifestDir,
-	} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return fmt.Errorf("create runtime directory %s: %w", dir, err)
-		}
-	}
-	return nil
 }

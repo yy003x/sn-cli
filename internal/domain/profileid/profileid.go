@@ -7,11 +7,10 @@ import "fmt"
 const maxLength = 128
 
 var reservedNamespaces = [...]string{
-	"exec", "call", "profile", "auth", "session", "agent", "job", "server", "doctor", "aep", "help", "version", "update",
+	"exec", "call", "profile", "auth", "session", "doctor", "help", "version",
 }
 
-// ReservedNamespaces returns the canonical public namespaces that every
-// Runtime entrypoint must reject as Profile IDs.
+// ReservedNamespaces 返回 sn-cli 的顶层命令名；Profile ID 与命令同名会让入口产生歧义，因此一律拒绝。
 func ReservedNamespaces() []string {
 	return append([]string(nil), reservedNamespaces[:]...)
 }

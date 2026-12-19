@@ -41,7 +41,4 @@ func TestFileSessionAndProtocolProfilesShareOneHome(t *testing.T) {
 	if out, err = command(home, "--json", "session", "show", "--session-id", records.Sessions[0].ID).CombinedOutput(); err != nil {
 		t.Fatalf("show: %s %v", out, err)
 	}
-	if _, err = os.Stat(filepath.Join(home, "state", "runtime.db")); !os.IsNotExist(err) {
-		t.Fatalf("unexpected SQLite state: %v", err)
-	}
 }

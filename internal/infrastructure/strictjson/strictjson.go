@@ -1,5 +1,4 @@
-// Package strictjson provides bounded, single-value JSON decoding for Runtime
-// contracts and configuration documents.
+// Package strictjson 为契约和配置文档提供有大小上限、只允许单个值的严格 JSON 解码。
 package strictjson
 
 import (

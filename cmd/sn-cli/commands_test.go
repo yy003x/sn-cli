@@ -54,7 +54,6 @@ func TestInvalidCommandsAndOptionsDoNotLaunch(t *testing.T) {
 		want string
 	}{
 		{[]string{"help", "missing-topic"}, "unknown help topic"},
-		{[]string{"preview", "tool"}, "use sn-cli --dry-run"},
 		{[]string{"profile", "preview", "tool"}, "unknown profile command"},
 		{[]string{"-h"}, "unknown option"},
 		{[]string{"--verison"}, "unknown option"},
