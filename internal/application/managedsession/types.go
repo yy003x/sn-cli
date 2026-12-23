@@ -14,6 +14,10 @@ import (
 
 const SchemaVersion = 3
 
+// legacyProfileKindAPI 是 API Profile 迁移到 sn-code 前写入的 profile_kind；
+// 只用于校验和读取历史会话事实，新 Turn 只会写入 profile.KindCommand。
+const legacyProfileKindAPI profile.Kind = "api"
+
 // SummaryRecordVersion is the self-contained schema version carried by each
 // SummaryRecord line in summaries.jsonl. It versions the summary fact
 // independently of the Session schema; bumping it does not invalidate existing
@@ -140,16 +144,8 @@ type EventRecord struct {
 	Detail      json.RawMessage `json:"detail,omitempty"`
 }
 
-// SummaryRecord is one append-only context-compaction entry in summaries.jsonl.
-// When the Session projection compacts history (context.summary_enabled), a
-// leading range of old canonical messages is dropped and the recent tail is
-// kept verbatim. This record proves the grounding: the verbatim tail stays in
-// messages.jsonl, and the dropped range can be re-verified by recomputing
-// CompactedRangeDigest over canonical[RangeStartSeq..RangeEndSeq). The first
-// increment is pure deterministic truncation (no inserted summary message); a
-// later increment may add a model-generated summary message and re-version
-// summary_version. summaries.jsonl is optional; a session without compaction
-// never creates it.
+// SummaryRecord 是 summaries.jsonl 中的一条上下文压缩记录。只有历史 API Turn
+// 会写入该文件；sn-cli 不再产生新记录，保留类型只为历史会话的读取与布局校验。
 type SummaryRecord struct {
 	SummaryVersion        int       `json:"summary_version"`
 	SummaryID             string    `json:"summary_id"`
@@ -232,13 +228,8 @@ type ContextManifest struct {
 	CreatedAt             time.Time    `json:"created_at"`
 }
 
-type ToolResultInput struct {
-	ToolCallID     string `json:"tool_call_id"`
-	Content        string `json:"content"`
-	IsError        bool   `json:"is_error"`
-	IdempotencyKey string `json:"idempotency_key"`
-}
-
+// ToolResultReceipt 只出现在历史 API Turn 的 tool_results 中；sn-cli 不再产生
+// 工具调用轮次，保留类型是为了历史会话仍可读取和校验。
 type ToolResultReceipt struct {
 	ToolCallID      string    `json:"tool_call_id"`
 	IdempotencyKey  string    `json:"idempotency_key"`
@@ -260,7 +251,6 @@ type RunRequest struct {
 	Permissions    string
 	InvocationBase string
 	Retention      Retention
-	ModelOptions   contract.GenerateOptions
 	Snapshot       *CLIExecutionSnapshot
 
 	preparedRequestDigest    string

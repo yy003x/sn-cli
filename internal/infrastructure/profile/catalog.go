@@ -1,11 +1,12 @@
-// Package profile owns the unified user-facing Profile catalog. A Profile file
-// selects either the CLI or API execution domain while both domains remain
-// separate behind the catalog.
+// Package profile owns the unified user-facing Profile catalog: typed CLI
+// command Profiles and untyped launcher Profiles. LLM API Profiles live in
+// sn-code and are rejected here.
 package profile
 
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,7 +16,6 @@ import (
 	"github.com/yy003x/sn-cli/internal/domain/profileid"
 	"github.com/yy003x/sn-cli/internal/infrastructure/command"
 	"github.com/yy003x/sn-cli/internal/infrastructure/launcher"
-	"github.com/yy003x/sn-cli/internal/infrastructure/model"
 	"github.com/yy003x/sn-cli/internal/infrastructure/strictjson"
 )
 
@@ -25,8 +25,18 @@ type Kind string
 
 const (
 	KindCommand  Kind = "cli"
-	KindModel    Kind = "api"
 	KindLauncher Kind = "launcher"
+)
+
+// removedAPIType 是已迁移到 sn-code 的 API Profile 类型值；遇到时显式报错并给出迁移指引，
+// 不静默跳过，避免用户误以为配置仍然生效。
+const removedAPIType = "api"
+
+// ErrAPIProfileMoved 标记 type=api 配置文件；入口据此在普通启动路径也给出迁移指引。
+var ErrAPIProfileMoved = errors.New(
+	"API Profiles moved to sn-code; use \"sn-llm\" " +
+		"(models are configured in sn-code models.json) and remove " +
+		"this file from the profile config directory",
 )
 
 var ReservedIDs = []string{"list", "show", "check"}
@@ -36,12 +46,10 @@ type Entry struct {
 	Kind     Kind              `json:"kind"`
 	Command  *command.Profile  `json:"command,omitempty"`
 	Launcher *launcher.Profile `json:"launcher,omitempty"`
-	Model    *model.Profile    `json:"model,omitempty"`
 }
 
 type Catalog struct {
 	commands  *command.Catalog
-	models    *model.Catalog
 	launchers map[string]launcher.Profile
 	entries   map[string]Kind
 }
@@ -49,11 +57,6 @@ type Catalog struct {
 type cliConfig struct {
 	Type string `json:"type"`
 	command.Profile
-}
-
-type apiConfig struct {
-	Type string `json:"type"`
-	model.Profile
 }
 
 func Load(configDir string, reservedIDs ...string) (*Catalog, error) {
@@ -72,7 +75,6 @@ func Load(configDir string, reservedIDs ...string) (*Catalog, error) {
 		return files[left].Name() < files[right].Name()
 	})
 	commands := make(map[string]command.Profile)
-	models := make(map[string]model.Profile)
 	launchers := make(map[string]launcher.Profile)
 	allReservedIDs := append([]string(nil), ReservedIDs...)
 	allReservedIDs = append(allReservedIDs, reservedIDs...)
@@ -100,19 +102,13 @@ func Load(configDir string, reservedIDs ...string) (*Catalog, error) {
 			launchers[id] = *entry.Launcher
 		case KindCommand:
 			commands[id] = *entry.Command
-		case KindModel:
-			models[id] = *entry.Model
 		}
 	}
 	commandCatalog, err := command.NewCatalog(commands, allReservedIDs...)
 	if err != nil {
 		return nil, err
 	}
-	modelCatalog, err := model.NewCatalog(models, allReservedIDs...)
-	if err != nil {
-		return nil, err
-	}
-	catalog, err := NewCatalog(commandCatalog, modelCatalog)
+	catalog, err := NewCatalog(commandCatalog)
 	if err != nil {
 		return nil, err
 	}
@@ -148,92 +144,53 @@ func ReadEntry(dir, id string) (Entry, error) {
 		}
 		return Entry{ID: id, Kind: KindLauncher, Launcher: &p}, nil
 	}
-	k, cmd, m, err := decodeTyped(path, tag, data)
+	cmd, err := decodeTyped(path, tag, data)
 	if err != nil {
 		return Entry{}, err
 	}
-	if k == KindModel {
-		return Entry{ID: id, Kind: k, Model: &m}, nil
-	}
-	return Entry{ID: id, Kind: k, Command: &cmd}, nil
+	return Entry{ID: id, Kind: KindCommand, Command: &cmd}, nil
 }
 
-func decodeTyped(path string, typeValue json.RawMessage, data []byte) (Kind, command.Profile, model.Profile, error) {
+func decodeTyped(path string, typeValue json.RawMessage, data []byte) (command.Profile, error) {
 	var profileType string
 	if err := json.Unmarshal(typeValue, &profileType); err != nil {
-		return "", command.Profile{}, model.Profile{}, fmt.Errorf("%s: type must be a string", path)
+		return command.Profile{}, fmt.Errorf("%s: type must be a string", path)
+	}
+	// API Profile 先于严格解码报错，旧文件无论字段是否合法都得到同一条迁移指引。
+	if profileType == removedAPIType {
+		return command.Profile{}, fmt.Errorf("%s: %w", path, ErrAPIProfileMoved)
+	}
+	if Kind(profileType) != KindCommand {
+		return command.Profile{}, fmt.Errorf(
+			"%s: type must be %q", path, KindCommand,
+		)
 	}
 	if err := strictjson.RejectNulls(data, func(parts []string) bool {
-		switch Kind(profileType) {
-		case KindCommand:
-			return len(parts) == 2 && parts[0] == "env"
-		case KindModel:
-			if len(parts) >= 2 && parts[0] == "parameters" && parts[1] == "extra_body" {
-				return true
-			}
-			return len(parts) == 2 &&
-				(parts[0] == "parameters" &&
-					(parts[1] == "max_tokens" ||
-						parts[1] == "temperature" ||
-						parts[1] == "top_p") ||
-					parts[0] == "context" &&
-						parts[1] == "summary_enabled")
-		default:
-			return false
-		}
+		return len(parts) == 2 && parts[0] == "env"
 	}); err != nil {
-		return "", command.Profile{}, model.Profile{}, fmt.Errorf(
-			"%s: %w", path, err,
-		)
+		return command.Profile{}, fmt.Errorf("%s: %w", path, err)
 	}
-	switch Kind(profileType) {
-	case KindCommand:
-		var config cliConfig
-		if err := strictjson.Decode(
-			bytes.NewReader(data), int64(len(data)), &config,
-		); err != nil {
-			return "", command.Profile{}, model.Profile{}, fmt.Errorf("%s: %w", path, err)
-		}
-		if err := command.CheckProfile(config.Profile); err != nil {
-			return "", command.Profile{}, model.Profile{}, fmt.Errorf("%s: %w", path, err)
-		}
-		return KindCommand, config.Profile, model.Profile{}, nil
-	case KindModel:
-		var config apiConfig
-		if err := strictjson.Decode(
-			bytes.NewReader(data), int64(len(data)), &config,
-		); err != nil {
-			return "", command.Profile{}, model.Profile{}, fmt.Errorf("%s: %w", path, err)
-		}
-		if err := config.Profile.Validate(); err != nil {
-			return "", command.Profile{}, model.Profile{}, fmt.Errorf("%s: %w", path, err)
-		}
-		return KindModel, command.Profile{}, config.Profile, nil
-	default:
-		return "", command.Profile{}, model.Profile{}, fmt.Errorf(
-			"%s: type must be %q or %q", path, KindCommand, KindModel,
-		)
+	var config cliConfig
+	if err := strictjson.Decode(
+		bytes.NewReader(data), int64(len(data)), &config,
+	); err != nil {
+		return command.Profile{}, fmt.Errorf("%s: %w", path, err)
 	}
+	if err := command.CheckProfile(config.Profile); err != nil {
+		return command.Profile{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return config.Profile, nil
 }
 
-func NewCatalog(commands *command.Catalog, models *model.Catalog) (*Catalog, error) {
+func NewCatalog(commands *command.Catalog) (*Catalog, error) {
 	if commands == nil {
 		return nil, fmt.Errorf("command catalog is required")
 	}
-	if models == nil {
-		return nil, fmt.Errorf("model catalog is required")
-	}
-	entries := make(map[string]Kind, len(commands.IDs())+len(models.IDs()))
+	entries := make(map[string]Kind, len(commands.IDs()))
 	for _, id := range commands.IDs() {
 		entries[id] = KindCommand
 	}
-	for _, id := range models.IDs() {
-		if existing, exists := entries[id]; exists {
-			return nil, fmt.Errorf("profile ID %q exists in both %s and %s catalogs", id, existing, KindModel)
-		}
-		entries[id] = KindModel
-	}
-	return &Catalog{commands: commands, models: models, entries: entries}, nil
+	return &Catalog{commands: commands, entries: entries}, nil
 }
 
 func (catalog *Catalog) Resolve(id string) (Entry, bool) {
@@ -250,12 +207,6 @@ func (catalog *Catalog) Resolve(id string) (Entry, bool) {
 			return Entry{}, false
 		}
 		return Entry{ID: id, Kind: KindCommand, Command: &value}, true
-	case KindModel:
-		value, exists := catalog.models.Get(id)
-		if !exists {
-			return Entry{}, false
-		}
-		return Entry{ID: id, Kind: KindModel, Model: &value}, true
 	default:
 		return Entry{}, false
 	}
@@ -276,20 +227,6 @@ func (catalog *Catalog) Entries() []Entry {
 		values = append(values, value)
 	}
 	return values
-}
-
-func (catalog *Catalog) CommandCatalog() *command.Catalog {
-	if catalog == nil {
-		return nil
-	}
-	return catalog.commands
-}
-
-func (catalog *Catalog) ModelCatalog() *model.Catalog {
-	if catalog == nil {
-		return nil
-	}
-	return catalog.models
 }
 
 func contains(values []string, target string) bool {

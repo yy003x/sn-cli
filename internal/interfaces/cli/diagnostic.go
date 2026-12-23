@@ -10,8 +10,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/yy003x/sn-cli/internal/infrastructure/envref"
-
 	"github.com/yy003x/sn-cli/internal/infrastructure/command"
 	"github.com/yy003x/sn-cli/internal/infrastructure/launcher"
 	"github.com/yy003x/sn-cli/internal/infrastructure/profile"
@@ -31,41 +29,21 @@ type readiness struct {
 
 var reference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
-func inspect(dir, id string) (readiness, launcher.Profile) {
+func inspect(dir, id string) (readiness, profile.Entry) {
 	r := readiness{ID: id, Source: filepath.Join(dir, id+".json")}
 	entry, err := profile.ReadEntry(dir, id)
 	if err != nil {
 		r.Error = err.Error()
-		return r, launcher.Profile{}
+		return r, profile.Entry{}
 	}
-	if entry.Launcher == nil {
-		if entry.Command != nil {
-			r.CWD, err = os.Getwd()
-			if err == nil {
-				r.Executable, err = command.ResolveExecutable(*entry.Command, r.CWD, os.Environ())
-			}
-			r.SupportsExec = true
-		} else {
-			for _, v := range entry.Model.Headers {
-				for _, key := range envref.References(v) {
-					if os.Getenv(key) == "" {
-						r.MissingVariables = append(r.MissingVariables, key)
-					}
-				}
-			}
-			sort.Strings(r.MissingVariables)
-			if len(r.MissingVariables) > 0 {
-				err = fmt.Errorf("missing environment: %s", strings.Join(r.MissingVariables, ", "))
-			}
+	if entry.Command != nil {
+		r.CWD, err = os.Getwd()
+		if err == nil {
+			r.Executable, err = command.ResolveExecutable(*entry.Command, r.CWD, os.Environ())
 		}
-		r.OK = err == nil
-		if err != nil {
-			r.Error = err.Error()
-		}
-		return r, launcher.Profile{}
-	}
-	p := *entry.Launcher
-	if err == nil {
+		r.SupportsExec = true
+	} else {
+		p := *entry.Launcher
 		r.SupportsExec = p.ExecArgs != nil
 		r.Environment = map[string]string{}
 		missing := map[string]bool{}
@@ -93,7 +71,7 @@ func inspect(dir, id string) (readiness, launcher.Profile) {
 	if err != nil {
 		r.Error = err.Error()
 	}
-	return r, p
+	return r, entry
 }
 
 func doctor(dir, id string, jsonOutput bool, stdout io.Writer) error {
@@ -141,32 +119,25 @@ func doctor(dir, id string, jsonOutput bool, stdout io.Writer) error {
 }
 
 func dryRun(dir string, call invocation, stdout io.Writer) error {
-	r, p := inspect(dir, call.id)
+	r, entry := inspect(dir, call.id)
 	if !r.OK {
 		return fmt.Errorf("%s", r.Error)
 	}
 	var argv []string
-	var err error
-	if p.Command != "" {
-		argv, err = p.Argv(call.noninteractive, call.arguments)
-	} else {
-		entry, readErr := profile.ReadEntry(dir, call.id)
-		if readErr != nil {
-			return readErr
-		}
-		if entry.Command == nil {
-			return fmt.Errorf("profile %s requires sn-cli call", call.id)
-		}
-		inv, buildErr := previewCommand(*entry.Command, call.arguments, call.noninteractive)
-		if buildErr != nil {
-			return buildErr
+	if entry.Command != nil {
+		inv, err := previewCommand(*entry.Command, call.arguments, call.noninteractive)
+		if err != nil {
+			return err
 		}
 		argv = inv.Argv
 		r.CWD = inv.CWD
 		r.Executable = inv.Path
-	}
-	if err != nil {
-		return err
+	} else {
+		var err error
+		argv, err = entry.Launcher.Argv(call.noninteractive, call.arguments)
+		if err != nil {
+			return err
+		}
 	}
 	if !call.showArgs {
 		for i := range argv {

@@ -12,9 +12,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/yy003x/sn-cli/internal/domain/contract"
-	"github.com/yy003x/sn-cli/internal/infrastructure/provider"
 )
 
 type Namespace string
@@ -22,7 +19,6 @@ type Namespace string
 const (
 	NamespaceDirect  Namespace = "direct"
 	NamespaceExec    Namespace = "exec"
-	NamespaceRequest Namespace = "call"
 	NamespaceSession Namespace = "session"
 )
 
@@ -34,23 +30,6 @@ type CLIRecord struct {
 	Command   string
 }
 
-type APIRecord struct {
-	Time      time.Time
-	Namespace Namespace
-	Profile   string
-	Source    string
-	CallID    string
-	Attempts  []APIAttempt
-	Error     *contract.Error
-}
-
-type APIAttempt struct {
-	Attempt  int                `json:"attempt"`
-	Request  provider.Request   `json:"request"`
-	Response *provider.Response `json:"response"`
-	Error    *contract.Error    `json:"error"`
-}
-
 type cliRecordJSON struct {
 	Time      string    `json:"time"`
 	Namespace Namespace `json:"namespace"`
@@ -59,19 +38,9 @@ type cliRecordJSON struct {
 	Command   string    `json:"command"`
 }
 
-type apiRecordJSON struct {
-	Time      string          `json:"time"`
-	Namespace Namespace       `json:"namespace"`
-	Profile   string          `json:"profile"`
-	Source    string          `json:"source"`
-	CallID    string          `json:"call_id"`
-	Attempts  []APIAttempt    `json:"attempts"`
-	Error     *contract.Error `json:"error"`
-}
-
 // appendLocks 按日志文件分片进程内追加锁，写不同文件时互不串行。分片锁只保证单进程内
 // 同一文件的 Seek/Write/Truncate 顺序，跨进程互斥仍由 appendLine 的文件级 Flock 负责；
-// 键空间受活跃天数和固定的 {cli,api}.jsonl 文件名约束，进程生命周期内不会无限增长。
+// 键空间受活跃天数和固定的 cli.jsonl 文件名约束，进程生命周期内不会无限增长。
 var appendLocks sync.Map
 
 func appendLockFor(day, name string) *sync.Mutex {
@@ -86,16 +55,6 @@ func AppendCLI(logDir string, record CLIRecord) error {
 		Source: record.Source, Command: record.Command,
 	}
 	return appendRecord(logDir, record.Time, "cli.jsonl", payload)
-}
-
-func AppendAPI(logDir string, record APIRecord) error {
-	payload := apiRecordJSON{
-		Time:      record.Time.Format("2006-01-02 15:04:05"),
-		Namespace: record.Namespace, Profile: record.Profile,
-		Source: record.Source, CallID: record.CallID,
-		Attempts: record.Attempts, Error: record.Error,
-	}
-	return appendRecord(logDir, record.Time, "api.jsonl", payload)
 }
 
 func appendRecord(logDir string, when time.Time, name string, payload any) error {

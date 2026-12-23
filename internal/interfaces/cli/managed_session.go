@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -30,12 +29,18 @@ func runSessionNamespace(
 	output *cliOutput,
 ) error {
 	if len(args) == 0 {
-		return cliValidationf("usage: session exec|call|open|send|attach|interrupt|close|close-all|list|show|messages|events|logs|executions|execution|reconcile|configure|export|delete|gc")
+		return cliValidationf("usage: session exec|open|send|attach|interrupt|close|close-all|list|show|messages|events|logs|executions|execution|reconcile|configure|export|delete|gc")
 	}
 	switch args[0] {
-	case "exec", "call":
-		return runSessionExecution(paths, args[0], args[1:], output)
-
+	case "exec":
+		return runSessionExecution(paths, args[1:], output)
+	case "call":
+		// 多轮 API 会话已迁移到 sn-code：由调用方保存消息历史并经请求文件提交，工具调用同样交还调用方。
+		// 历史 API Turn 仍可通过 show/messages/events 查询。
+		return cliValidationf(
+			"sn-cli session call was removed: LLM API calls moved to sn-code; " +
+				"use \"sn-llm --request-file\" with the conversation history",
+		)
 	}
 	if err := validateSessionManagementInvocation(args); err != nil {
 		return cliValidation(err)
@@ -576,20 +581,18 @@ func parseSessionReconcileOptions(
 }
 
 type sessionInvocation struct {
-	sessionID    string
-	taskID       string
-	retention    managedsession.Retention
-	profileID    string
-	input        string
-	model        string
-	effort       string
-	cwd          string
-	modelOptions contract.GenerateOptions
+	sessionID string
+	taskID    string
+	retention managedsession.Retention
+	profileID string
+	input     string
+	model     string
+	effort    string
+	cwd       string
 }
 
 func runSessionExecution(
 	paths layout.Paths,
-	action string,
 	args []string,
 	output *cliOutput,
 ) error {
@@ -603,9 +606,7 @@ func runSessionExecution(
 	if err != nil {
 		return err
 	}
-	if err := validateSessionProfileOptions(
-		action, invocation, profiles.Profiles,
-	); err != nil {
+	if err := validateSessionProfile(invocation, profiles.Profiles); err != nil {
 		return err
 	}
 	callerCWD, err := os.Getwd()
@@ -630,8 +631,7 @@ func runSessionExecution(
 			ProfileID: invocation.profileID, Input: invocation.input,
 			Model: invocation.model, Effort: invocation.effort,
 			CWD: invocation.cwd, InvocationBase: callerCWD,
-			Retention:    invocation.retention,
-			ModelOptions: invocation.modelOptions,
+			Retention: invocation.retention,
 		},
 	)
 	if runErr != nil {
@@ -647,7 +647,7 @@ func parseSessionInvocation(args []string) (sessionInvocation, error) {
 	value := sessionInvocation{retention: managedsession.RetentionStandard}
 	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
 		return value, cliValidationf(
-			"session execution requires profile ID immediately after exec or call",
+			"session execution requires profile ID immediately after exec",
 		)
 	}
 	value.profileID = args[0]
@@ -736,31 +736,6 @@ func parseSessionInvocation(args []string) (sessionInvocation, error) {
 				return value, cliValidationf("--cwd requires value")
 			}
 			value.cwd = args[index]
-		case "--max-tokens":
-			index++
-			if index >= len(args) || args[index] == "" ||
-				strings.HasPrefix(args[index], "--") {
-				return value, cliValidationf("%s requires value", current)
-			}
-			tokenLimit, err := strconv.ParseInt(args[index], 10, 64)
-			if err != nil || tokenLimit <= 0 {
-				return value, cliValidationf("%s must be positive", current)
-			}
-			value.modelOptions.MaxOutputTokens = &tokenLimit
-		case "--temperature":
-			index++
-			if index >= len(args) || args[index] == "" ||
-				strings.HasPrefix(args[index], "--") {
-				return value, cliValidationf("--temperature requires value")
-			}
-			current, err := strconv.ParseFloat(args[index], 64)
-			if err != nil || math.IsNaN(current) || math.IsInf(current, 0) ||
-				current < 0 || current > 2 {
-				return value, cliValidationf(
-					"--temperature must be between 0 and 2",
-				)
-			}
-			value.modelOptions.Temperature = &current
 		default:
 			return value, cliValidationf("unknown session option %s", current)
 		}
@@ -787,8 +762,7 @@ func joinNonEmptyInput(values ...string) string {
 	return strings.Join(fragments, "\n")
 }
 
-func validateSessionProfileOptions(
-	action string,
+func validateSessionProfile(
 	invocation sessionInvocation,
 	profiles *profile.Catalog,
 ) error {
@@ -796,51 +770,11 @@ func validateSessionProfileOptions(
 	if !exists {
 		return cliValidationf("unknown profile %q", invocation.profileID)
 	}
-	expectedKind := profile.KindCommand
-	if action == "call" {
-		expectedKind = profile.KindModel
-	} else if action != "exec" {
-		return cliValidationf("unknown session execution mode %q", action)
-	}
-	if entry.Kind != expectedKind {
-		if expectedKind == profile.KindCommand {
-			return cliValidationf(
-				"session exec requires a CLI profile; %q is an API profile",
-				invocation.profileID,
-			)
-		}
+	if entry.Kind != profile.KindCommand {
 		return cliValidationf(
-			"session call requires an API profile; %q is a CLI profile",
-			invocation.profileID,
+			"session exec requires a CLI profile; %q is a %s profile",
+			invocation.profileID, entry.Kind,
 		)
-	}
-	hasModelOptions := invocation.modelOptions.MaxOutputTokens != nil ||
-		invocation.modelOptions.Temperature != nil ||
-		invocation.modelOptions.TopP != nil ||
-		len(invocation.modelOptions.StopSequences) > 0
-	if entry.Kind == profile.KindCommand {
-		if hasModelOptions {
-			return cliValidationf(
-				"API model request options are invalid for CLI profile %q",
-				invocation.profileID,
-			)
-		}
-		if invocation.effort != "" {
-			if _, err := command.ParseEffort(invocation.effort); err != nil {
-				return cliValidation(err)
-			}
-		}
-		return nil
-	}
-	if invocation.model != "" || invocation.effort != "" ||
-		invocation.cwd != "" {
-		return cliValidationf(
-			"--model, --effort, and --cwd are invalid for API profile %q",
-			invocation.profileID,
-		)
-	}
-	if !hasModelOptions {
-		return nil
 	}
 	return nil
 }
@@ -938,35 +872,10 @@ func renderSessionRunResult(
 			return err
 		}
 	}
-	if len(result.PendingActions) > 0 {
-		if err := output.line(
-			"Requires action: %d tool call(s)", len(result.PendingActions),
-		); err != nil {
-			return err
-		}
-		for _, call := range result.PendingActions {
-			if err := output.line("  %s  %s", call.Name, call.ID); err != nil {
-				return err
-			}
-		}
-	}
 	return output.line(
 		"Session %s, turn %s: %s",
 		result.SessionID, result.TurnID, result.State,
 	)
-}
-
-func readPromptFile(path string) (string, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return "", err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() ||
-		info.Size() > 1<<20 {
-		return "", fmt.Errorf("prompt file must be regular, not a symlink, and no larger than 1048576 bytes")
-	}
-	value, err := os.ReadFile(path)
-	return string(value), err
 }
 
 func writeJSONFile(path string, value any) error {

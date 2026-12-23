@@ -21,7 +21,7 @@ Manage local agent processes using profiles with a session configuration.
 Commands:
   open [--cwd <dir>] <profile>          Start a worker and a new native session
   list                                List Pi/Codex protocol workers, including stopped ones
-  exec|call <profile> [options]       Run a file-backed managed session
+  exec <profile> [options]            Run a file-backed managed session
   list --interface managed            List file-backed sessions
   show|messages|events|logs|executions|execution|reconcile|configure|export|delete|gc
   status <id>                         Inspect process, turn and pending input state

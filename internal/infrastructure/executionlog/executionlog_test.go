@@ -13,12 +13,9 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/yy003x/sn-cli/internal/domain/contract"
-	"github.com/yy003x/sn-cli/internal/infrastructure/provider"
 )
 
-func TestAppendSeparatesDailyCLIAndAPIRecords(t *testing.T) {
+func TestAppendWritesDailyCLIRecord(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "logs")
 	when := time.Date(2026, 8, 4, 10, 40, 23, 0, time.Local)
 	if err := AppendCLI(root, CLIRecord{
@@ -28,69 +25,22 @@ func TestAppendSeparatesDailyCLIAndAPIRecords(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := AppendAPI(root, APIRecord{
-		Time: when, Namespace: NamespaceRequest, Profile: "api-cc",
-		Source: "sn-cli call api-cc 简单介绍下自己", CallID: "call_fixture",
-		Attempts: []APIAttempt{{
-			Attempt: 1,
-			Request: provider.Request{
-				Method: "POST", URL: "https://example.invalid/v1/messages",
-				Headers: map[string]string{
-					"Content-Type": "application/json",
-					"X-Api-Key":    "${MODEL_API_KEY}",
-				},
-				Body: json.RawMessage(`{"model":"fixture","messages":[]}`),
-			},
-			Response: &provider.Response{
-				Status: 200, Headers: map[string]string{"Content-Type": "application/json"},
-				Data: []json.RawMessage{json.RawMessage(`{"id":"msg-1"}`)},
-			},
-			Error: &contract.Error{
-				Code:  contract.ErrorProviderUnavailable,
-				Phase: contract.PhaseProvider, Message: "fixture", Retryable: true,
-			},
-		}},
-	}); err != nil {
-		t.Fatal(err)
-	}
 
 	dayDir := filepath.Join(root, "260804")
 	cli := decodeLine(t, filepath.Join(dayDir, "cli.jsonl"))
-	api := decodeLine(t, filepath.Join(dayDir, "api.jsonl"))
 	if got := sortedKeys(cli); !reflect.DeepEqual(got, []string{
 		"command", "namespace", "profile", "source", "time",
 	}) {
 		t.Fatalf("CLI keys=%v", got)
 	}
-	if got := sortedKeys(api); !reflect.DeepEqual(got, []string{
-		"attempts", "call_id", "error", "namespace", "profile", "source", "time",
-	}) {
-		t.Fatalf("API keys=%v", got)
-	}
-	if api["time"] != "2026-08-04 10:40:23" || api["namespace"] != "call" ||
-		api["profile"] != "api-cc" || api["call_id"] != "call_fixture" {
-		t.Fatalf("API record=%#v", api)
-	}
-	if _, exists := api["command"]; exists {
-		t.Fatalf("API record unexpectedly contains command: %#v", api)
-	}
-	attempts := api["attempts"].([]any)
-	if len(attempts) != 1 {
-		t.Fatalf("attempts=%v", attempts)
-	}
-	attempt := attempts[0].(map[string]any)
-	if got := sortedKeys(attempt); !reflect.DeepEqual(got, []string{"attempt", "error", "request", "response"}) || attempt["attempt"] != float64(1) {
-		t.Fatalf("attempt=%v", attempt)
-	}
-	request := attempt["request"].(map[string]any)
-	headers := request["headers"].(map[string]any)
-	if headers["X-Api-Key"] != "${MODEL_API_KEY}" {
-		t.Fatalf("request headers=%#v", headers)
+	if cli["time"] != "2026-08-04 10:40:23" || cli["namespace"] != "exec" ||
+		cli["profile"] != "cx" ||
+		cli["command"] != "MODEL_API_KEY=${MODEL_API_KEY} && /bin/cx task" {
+		t.Fatalf("CLI record=%#v", cli)
 	}
 	assertMode(t, root, 0o700)
 	assertMode(t, dayDir, 0o700)
 	assertMode(t, filepath.Join(dayDir, "cli.jsonl"), 0o600)
-	assertMode(t, filepath.Join(dayDir, "api.jsonl"), 0o600)
 }
 
 func TestAppendConcurrentRecordsRemainValidJSONLines(t *testing.T) {
@@ -102,17 +52,16 @@ func TestAppendConcurrentRecordsRemainValidJSONLines(t *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			if err := AppendAPI(root, APIRecord{
-				Time: when, Namespace: NamespaceSession, Profile: "api",
-				Source: "session run_fixture", CallID: "call_fixture",
-				Attempts: []APIAttempt{{Attempt: 1, Request: provider.Request{Method: "POST", Body: json.RawMessage(`{}`)}}},
+			if err := AppendCLI(root, CLIRecord{
+				Time: when, Namespace: NamespaceSession, Profile: "cx",
+				Source: "session run_fixture", Command: "cx task",
 			}); err != nil {
 				t.Errorf("append: %v", err)
 			}
 		}()
 	}
 	group.Wait()
-	file, err := os.Open(filepath.Join(root, "260804", "api.jsonl"))
+	file, err := os.Open(filepath.Join(root, "260804", "cli.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +85,7 @@ func TestAppendConcurrentRecordsRemainValidJSONLines(t *testing.T) {
 func TestAppendConcurrentAcrossDistinctFiles(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "logs")
 	when := time.Date(2026, 8, 4, 11, 0, 0, 0, time.UTC)
+	nextDay := when.AddDate(0, 0, 1)
 	const perTarget = 32
 	var group sync.WaitGroup
 	for index := 0; index < perTarget; index++ {
@@ -151,20 +101,20 @@ func TestAppendConcurrentAcrossDistinctFiles(t *testing.T) {
 		}()
 		go func() {
 			defer group.Done()
-			if err := AppendAPI(root, APIRecord{
-				Time: when, Namespace: NamespaceSession, Profile: "api",
-				Source: "session run", CallID: "call",
-				Attempts: []APIAttempt{{Attempt: 1, Request: provider.Request{Method: "POST", Body: json.RawMessage(`{}`)}}},
+			if err := AppendCLI(root, CLIRecord{
+				Time: nextDay, Namespace: NamespaceSession, Profile: "cx",
+				Source: "session run", Command: "cx",
 			}); err != nil {
-				t.Errorf("append api: %v", err)
+				t.Errorf("append next day: %v", err)
 			}
 		}()
 	}
 	group.Wait()
 
-	dayDir := filepath.Join(root, "260804")
-	for _, name := range []string{"cli.jsonl", "api.jsonl"} {
-		file, err := os.Open(filepath.Join(dayDir, name))
+	for _, name := range []string{
+		filepath.Join("260804", "cli.jsonl"), filepath.Join("260805", "cli.jsonl"),
+	} {
+		file, err := os.Open(filepath.Join(root, name))
 		if err != nil {
 			t.Fatalf("open %s: %v", name, err)
 		}
@@ -186,7 +136,7 @@ func TestAppendConcurrentAcrossDistinctFiles(t *testing.T) {
 	}
 }
 
-func TestAppendLeavesUnrelatedRootFileUntouchedAndEncodesNetworkFailure(t *testing.T) {
+func TestAppendLeavesUnrelatedRootFileUntouched(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "logs")
 	if err := os.Mkdir(root, 0o700); err != nil {
 		t.Fatal(err)
@@ -196,27 +146,18 @@ func TestAppendLeavesUnrelatedRootFileUntouchedAndEncodesNetworkFailure(t *testi
 		t.Fatal(err)
 	}
 	when := time.Date(2026, 8, 4, 13, 0, 0, 0, time.UTC)
-	if err := AppendAPI(root, APIRecord{
-		Time: when, Namespace: NamespaceRequest, Profile: "api",
-		Source: "sn-cli call api hello", CallID: "call_fixture",
-		Attempts: []APIAttempt{{Attempt: 1, Request: provider.Request{Method: "POST", Body: json.RawMessage(`{}`)}}},
-		Error: &contract.Error{
-			Code: contract.ErrorProviderUnavailable, Phase: contract.PhaseProvider,
-			Message: "connection failed", Retryable: true,
-		},
+	if err := AppendCLI(root, CLIRecord{
+		Time: when, Namespace: NamespaceExec, Profile: "cx",
+		Source: "sn-cli exec cx hello", Command: "cx hello",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(unrelated); err != nil || string(data) != "unrelated\n" {
 		t.Fatalf("unrelated=%q error=%v", data, err)
 	}
-	record := decodeLine(t, filepath.Join(root, "260804", "api.jsonl"))
-	attempt := record["attempts"].([]any)[0].(map[string]any)
-	if response, exists := attempt["response"]; !exists || response != nil {
-		t.Fatalf("response=%#v exists=%t", response, exists)
-	}
-	if record["error"] == nil {
-		t.Fatalf("error=%#v", record["error"])
+	record := decodeLine(t, filepath.Join(root, "260804", "cli.jsonl"))
+	if record["command"] != "cx hello" {
+		t.Fatalf("record=%#v", record)
 	}
 }
 
@@ -265,7 +206,7 @@ func TestAppendRejectsRedirectedDayAndFileTargets(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := os.Symlink(
-					filepath.Join(outside, "target"), filepath.Join(day, "api.jsonl"),
+					filepath.Join(outside, "target"), filepath.Join(day, "cli.jsonl"),
 				); err != nil {
 					t.Fatal(err)
 				}
@@ -279,7 +220,7 @@ func TestAppendRejectsRedirectedDayAndFileTargets(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := os.Link(
-					filepath.Join(outside, "target"), filepath.Join(day, "api.jsonl"),
+					filepath.Join(outside, "target"), filepath.Join(day, "cli.jsonl"),
 				); err != nil {
 					t.Fatal(err)
 				}
@@ -301,9 +242,8 @@ func TestAppendRejectsRedirectedDayAndFileTargets(t *testing.T) {
 				t.Fatal(err)
 			}
 			test.setup(t, root, outside)
-			err := AppendAPI(root, APIRecord{
-				Time: when, Profile: "api",
-				Attempts: []APIAttempt{{Attempt: 1, Request: provider.Request{Method: "POST"}}},
+			err := AppendCLI(root, CLIRecord{
+				Time: when, Profile: "cx", Command: "cx",
 			})
 			if err == nil {
 				t.Fatal("redirected target was accepted")
@@ -322,14 +262,14 @@ func TestAppendDoesNotBlockOnFIFOLogTarget(t *testing.T) {
 	if err := os.MkdirAll(day, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := unix.Mkfifo(filepath.Join(day, "api.jsonl"), 0o600); err != nil {
+	if err := unix.Mkfifo(filepath.Join(day, "cli.jsonl"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- AppendAPI(root, APIRecord{
+		done <- AppendCLI(root, CLIRecord{
 			Time:    time.Date(2026, 8, 4, 12, 0, 0, 0, time.UTC),
-			Profile: "api", Attempts: []APIAttempt{{Attempt: 1, Request: provider.Request{Method: "POST"}}},
+			Profile: "cx", Command: "cx",
 		})
 	}()
 	select {
@@ -352,7 +292,7 @@ func TestFormatCommandAndSourcePreserveReferences(t *testing.T) {
 	if got != want {
 		t.Fatalf("command=%q want=%q", got, want)
 	}
-	if got := SourceFromArgs([]string{"/tmp/sn-cli", "call", "api", "hello"}); got != "sn-cli call api hello" {
+	if got := SourceFromArgs([]string{"/tmp/sn-cli", "exec", "cx", "hello"}); got != "sn-cli exec cx hello" {
 		t.Fatalf("source=%q", got)
 	}
 }

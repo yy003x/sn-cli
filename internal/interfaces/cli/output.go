@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/yy003x/sn-cli/internal/domain/contract"
+	"github.com/yy003x/sn-cli/internal/infrastructure/profile"
 )
 
 const (
@@ -15,11 +16,9 @@ const (
 )
 
 type cliOutput struct {
-	json          bool
-	stdout        io.Writer
-	stderr        io.Writer
-	streamMode    bool
-	streamStarted bool
+	json   bool
+	stdout io.Writer
+	stderr io.Writer
 }
 
 func newCLIOutput(jsonOutput bool, stdout, stderr io.Writer) *cliOutput {
@@ -41,19 +40,6 @@ func (output *cliOutput) encodeJSON(value any) error {
 	encoder := json.NewEncoder(output.stdout)
 	encoder.SetEscapeHTML(false)
 	return encoder.Encode(value)
-}
-
-func (output *cliOutput) beginStream() {
-	output.streamMode = true
-}
-
-func (output *cliOutput) writeEvent(value any) error {
-	output.streamStarted = true
-	return output.encodeJSON(value)
-}
-
-func (output *cliOutput) writeFinal(value any) error {
-	return output.writeJSON(value)
 }
 
 func machineEnvelope(value any) any {
@@ -102,25 +88,11 @@ func (output *cliOutput) text(value string) error {
 	return nil
 }
 
-func (output *cliOutput) diagnostic(value string) error {
-	if value == "" {
-		return nil
-	}
-	if _, err := io.WriteString(output.stderr, value); err != nil {
-		return err
-	}
-	if value[len(value)-1] != '\n' {
-		_, err := io.WriteString(output.stderr, "\n")
-		return err
-	}
-	return nil
-}
-
 func (output *cliOutput) fail(err error) int {
 	if err == nil {
 		return 0
 	}
-	if output.JSON() || output.streamMode {
+	if output.JSON() {
 		code := string(contract.ErrorInternal)
 		phase := string(contract.PhaseRequest)
 		retryable := false
@@ -143,7 +115,7 @@ func (output *cliOutput) fail(err error) int {
 			requestID = contractErr.RequestID
 		} else {
 			var validationErr *cliValidationError
-			if errors.As(err, &validationErr) {
+			if errors.As(err, &validationErr) || errors.Is(err, profile.ErrAPIProfileMoved) {
 				code = string(contract.ErrorInvalidRequest)
 				phase = string(contract.PhaseRequest)
 			}

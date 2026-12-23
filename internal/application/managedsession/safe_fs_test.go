@@ -512,7 +512,7 @@ func TestSessionLockRejectsVisibleInodeReplacementAfterFlock(t *testing.T) {
 }
 
 func TestCreateReportsIndexRebuildFailureAfterFactsCommit(t *testing.T) {
-	service := newTestService(t, &scriptedGenerator{}, nil, nil)
+	service := newTestService(t, nil)
 	lockPath := filepath.Join(service.store.lockDir, "index.lock")
 	saved := lockPath + ".saved"
 	sentinel := []byte("foreign index lock\n")

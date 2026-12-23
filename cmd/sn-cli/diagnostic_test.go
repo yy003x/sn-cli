@@ -44,6 +44,25 @@ func TestDryRunMasksArgumentsAndDoesNotLaunch(t *testing.T) {
 	}
 }
 
+func TestDryRunPreviewsTypedCLIProfile(t *testing.T) {
+	home := setupMixedProfiles(t)
+	out, err := command(home, "exec", "--dry-run", "--show-args", "cx", "hello").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var result struct {
+		Profile struct{ Executable string }
+		Args    []string
+	}
+	if err := json.Unmarshal(out, &result); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{result.Profile.Executable, "exec", "--", "hello"}
+	if filepath.Base(result.Profile.Executable) != "codex" || !reflect.DeepEqual(result.Args, want) {
+		t.Fatalf("unexpected CLI preview: %s", out)
+	}
+}
+
 func TestDryRunUsesSelectedModeAndPreservesToolOptions(t *testing.T) {
 	home := setup(t, map[string]any{"command": "/bin/echo", "args": []string{"common"}, "interactiveArgs": []string{"interactive"}, "execArgs": []string{"exec"}})
 	for _, mode := range []string{"interactive", "exec"} {

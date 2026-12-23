@@ -1,12 +1,10 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -15,9 +13,7 @@ import (
 	"github.com/yy003x/sn-cli/internal/infrastructure/command"
 	"github.com/yy003x/sn-cli/internal/infrastructure/executionlog"
 	"github.com/yy003x/sn-cli/internal/infrastructure/layout"
-	"github.com/yy003x/sn-cli/internal/infrastructure/model"
 	"github.com/yy003x/sn-cli/internal/infrastructure/profile"
-	"github.com/yy003x/sn-cli/internal/infrastructure/strictjson"
 )
 
 func runProfileNamespace(
@@ -74,10 +70,7 @@ func runLoadedProfile(
 		if !exists {
 			return cliValidationf("unknown profile %q", args[1])
 		}
-		value := any(entry.Model)
-		if entry.Launcher != nil {
-			value = entry.Launcher
-		}
+		value := any(entry.Launcher)
 		if entry.Kind == profile.KindCommand {
 			value = entry.Command
 		}
@@ -92,25 +85,13 @@ func runLoadedProfile(
 		if err := output.line("Profile: %s (%s)", entry.ID, entry.Kind); err != nil {
 			return err
 		}
-		if entry.Command != nil {
-			if err := output.line("Command: %s", entry.Command.Command); err != nil {
-				return err
-			}
-			return output.line(
-				"Model: %s, effort: %s, cwd: %s",
-				entry.Command.Model, entry.Command.Effort, entry.Command.CWD,
-			)
-		}
-		if err := output.line(
-			"Driver: %s, model: %s", entry.Model.Driver, entry.Model.Model,
-		); err != nil {
+		if err := output.line("Command: %s", entry.Command.Command); err != nil {
 			return err
 		}
-		endpoint, err := entry.Model.ResolvedEndpoint()
-		if err != nil {
-			return err
-		}
-		return output.line("Endpoint: %s", endpoint)
+		return output.line(
+			"Model: %s, effort: %s, cwd: %s",
+			entry.Command.Model, entry.Command.Effort, entry.Command.CWD,
+		)
 	case "check":
 		if len(args) > 2 {
 			return cliValidationf("profile check accepts at most one profile ID")
@@ -130,10 +111,6 @@ func runLoadedProfile(
 			if entry.Kind == profile.KindCommand {
 				if err := command.CheckProfile(*entry.Command); err != nil {
 					return fmt.Errorf("profile %q: %w", entry.ID, err)
-				}
-			} else if entry.Model != nil {
-				if err := entry.Model.Validate(); err != nil {
-					return err
 				}
 			} else if entry.Launcher == nil {
 				return fmt.Errorf("invalid profile %q", entry.ID)
@@ -155,10 +132,8 @@ func runLoadedProfile(
 func runProfileExecutionNamespace(
 	paths layout.Paths,
 	args []string,
-	expectedKind profile.Kind,
 	commandMode command.Mode,
 	namespace string,
-	output *cliOutput,
 ) error {
 	if len(args) == 0 {
 		return cliValidationf("usage: %s <profile-id> [options] [input]", namespace)
@@ -170,8 +145,7 @@ func runProfileExecutionNamespace(
 		return err
 	}
 	return runLoadedProfileID(
-		services, paths.LogsDir, args[0], args[1:], expectedKind, commandMode,
-		namespace, output,
+		services, paths.LogsDir, args[0], args[1:], commandMode, namespace,
 	)
 }
 
@@ -180,10 +154,8 @@ func runLoadedProfileID(
 	logsDir string,
 	profileID string,
 	args []string,
-	expectedKind profile.Kind,
 	commandMode command.Mode,
 	namespace string,
-	output *cliOutput,
 ) error {
 	if services == nil {
 		return fmt.Errorf("profile services are required")
@@ -192,123 +164,40 @@ func runLoadedProfileID(
 	if !exists {
 		return cliValidationf("unknown profile %q", profileID)
 	}
-	if entry.Kind != expectedKind {
-		if expectedKind == profile.KindCommand {
-			return cliValidationf(
-				"%s requires a CLI profile; %q is an API profile",
-				namespace, profileID,
-			)
-		}
+	if entry.Kind != profile.KindCommand {
 		return cliValidationf(
-			"%s requires an API profile; %q is a CLI profile",
-			namespace, profileID,
+			"%s requires a CLI profile; %q is a %s profile",
+			namespace, profileID, entry.Kind,
 		)
 	}
-	if expectedKind == profile.KindCommand {
-		invocationBase, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		pipedInput := ""
-		if !command.IsTerminal(os.Stdin) {
-			pipedInput, err = command.ReadPrompt(os.Stdin)
-			if err != nil {
-				return err
-			}
-		}
-		invocation, err := buildCommandProfileInvocation(
-			*entry.Command, args, pipedInput,
-			invocationBase, os.Environ(), commandMode,
-		)
-		if err != nil {
-			return err
-		}
-		_ = executionlog.AppendCLI(logsDir, executionlog.CLIRecord{
-			Time: time.Now(), Namespace: executionlog.Namespace(namespace), Profile: profileID,
-			Source:  executionlog.SourceFromArgs(os.Args),
-			Command: executionlog.FormatCommand(entry.Command.Env, invocation.CWD, invocation.Path, invocation.Argv),
-		})
-		stdinMode := command.StdinTTY
-		if commandMode == command.ModeExec {
-			stdinMode = command.StdinNull
-		}
-		return command.ReplaceProcess(invocation, stdinMode)
-	}
-	request, options, err := parseDirectModelInput(entry.ID, *entry.Model, args)
-	if options.Stream {
-		output.beginStream()
-	}
+	invocationBase, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	if options.Raw && output.JSON() {
-		return cliValidationf("--raw cannot be combined with --json")
-	}
-	callContext := model.WithAttemptOrigin(
-		context.Background(),
-		model.AttemptOrigin{
-			Namespace: model.AttemptNamespaceRequest,
-			Source:    executionlog.SourceFromArgs(os.Args),
-		},
-	)
-	if options.Raw {
-		return runRawModelCall(callContext, services.Models, request, output)
-	}
-	if options.Stream {
-		result, contractErr := services.Models.GenerateStream(
-			callContext, request,
-			func(event contract.Event) error {
-				return output.writeEvent(event)
-			},
-		)
-		if contractErr != nil {
-			return contractErr
-		}
-		return output.writeFinal(directModelResult(result))
-	}
-	result, contractErr := services.Models.Generate(callContext, request)
-	if contractErr != nil {
-		return contractErr
-	}
-	payload := directModelResult(result)
-	if output.JSON() {
-		return output.writeJSON(payload)
-	}
-	return renderDirectModelResult(output, result)
-}
-
-func directModelResult(result contract.ModelResult) map[string]any {
-	state := "completed"
-	if result.FinishReason == contract.FinishToolCall {
-		state = "requires_action"
-	}
-	return map[string]any{"state": state, "result": result}
-}
-
-func renderDirectModelResult(
-	output *cliOutput,
-	result contract.ModelResult,
-) error {
-	if strings.TrimSpace(result.Message.Content) != "" {
-		return output.text(result.Message.Content)
-	}
-	if len(result.Message.ToolCalls) > 0 {
-		if err := output.line(
-			"Model requires action: %d tool call(s)", len(result.Message.ToolCalls),
-		); err != nil {
+	pipedInput := ""
+	if !command.IsTerminal(os.Stdin) {
+		pipedInput, err = command.ReadPrompt(os.Stdin)
+		if err != nil {
 			return err
 		}
-		for _, call := range result.Message.ToolCalls {
-			if err := output.line("  %s  %s", call.Name, call.ID); err != nil {
-				return err
-			}
-		}
-		return nil
 	}
-	return output.line(
-		"Model returned no assistant text (finish_reason=%s)",
-		result.FinishReason,
+	invocation, err := buildCommandProfileInvocation(
+		*entry.Command, args, pipedInput,
+		invocationBase, os.Environ(), commandMode,
 	)
+	if err != nil {
+		return err
+	}
+	_ = executionlog.AppendCLI(logsDir, executionlog.CLIRecord{
+		Time: time.Now(), Namespace: executionlog.Namespace(namespace), Profile: profileID,
+		Source:  executionlog.SourceFromArgs(os.Args),
+		Command: executionlog.FormatCommand(entry.Command.Env, invocation.CWD, invocation.Path, invocation.Argv),
+	})
+	stdinMode := command.StdinTTY
+	if commandMode == command.ModeExec {
+		stdinMode = command.StdinNull
+	}
+	return command.ReplaceProcess(invocation, stdinMode)
 }
 
 type commandProfileOptions struct {
@@ -554,286 +443,7 @@ func splitTypedOption(value string) (string, string, bool) {
 	return value, "", false
 }
 
-type directModelOutputOptions struct {
-	Stream bool
-	Raw    bool
-}
-
-func parseDirectModelInput(
-	profileID string,
-	_ model.Profile,
-	args []string,
-) (contract.GenerateRequest, directModelOutputOptions, error) {
-	request := contract.GenerateRequest{ModelProfile: profileID}
-	options := directModelOutputOptions{}
-	requestFile := ""
-	system := ""
-	prompt := ""
-	inputSet := false
-	var imagePaths []string
-	seen := make(map[string]bool)
-	for index := 0; index < len(args); index++ {
-		current := args[index]
-		if current == "--" {
-			if inputSet {
-				return contract.GenerateRequest{}, options, cliValidationf(
-					"model input terminator cannot follow positional input",
-				)
-			}
-			remaining := args[index+1:]
-			if len(remaining) > 1 {
-				return contract.GenerateRequest{}, options, cliValidationf(
-					"`--` accepts at most one model input",
-				)
-			}
-			if len(remaining) == 1 {
-				prompt = remaining[0]
-				inputSet = true
-			}
-			break
-		}
-		if inputSet {
-			return contract.GenerateRequest{}, options, cliValidationf(
-				"model input must be the final argument",
-			)
-		}
-		if !strings.HasPrefix(current, "-") {
-			prompt = current
-			inputSet = true
-			continue
-		}
-		name := current
-		if strings.HasPrefix(current, "--effort=") {
-			name = "--effort"
-		}
-		if seen[name] && name != "--param" && name != "--image" {
-			return contract.GenerateRequest{}, options, cliValidationf(
-				"model option %s may only be used once", name,
-			)
-		}
-		seen[name] = true
-		switch current {
-		case "--stream":
-			if override, next, ok := takeStreamOverride(args, index); ok {
-				request.Input.Options.Stream = override
-				index = next
-				break
-			}
-			options.Stream = true
-		case "--raw":
-			options.Raw = true
-		case "--param":
-			value, next, err := directModelOptionValue(args, index, current)
-			if err != nil {
-				return contract.GenerateRequest{}, options, err
-			}
-			if err := addModelParam(&request.Input.Options, value); err != nil {
-				return contract.GenerateRequest{}, options, err
-			}
-			index = next
-		case "--image":
-			value, next, err := directModelOptionValue(args, index, current)
-			if err != nil {
-				return contract.GenerateRequest{}, options, err
-			}
-			imagePaths = append(imagePaths, value)
-			index = next
-		case "--request-file":
-			value, next, err := directModelOptionValue(
-				args, index, current,
-			)
-			if err != nil {
-				return contract.GenerateRequest{}, options, err
-			}
-			requestFile = value
-			index = next
-		case "--system":
-			value, next, err := directModelOptionValue(
-				args, index, "--system",
-			)
-			if err != nil {
-				return contract.GenerateRequest{}, options, err
-			}
-			system = value
-			index = next
-		case "--max-tokens":
-			value, next, err := directModelOptionValue(
-				args, index, "--max-tokens",
-			)
-			if err != nil {
-				return contract.GenerateRequest{}, options, err
-			}
-			parsed, err := strconv.ParseInt(value, 10, 64)
-			if err != nil || parsed <= 0 {
-				return contract.GenerateRequest{}, options, cliValidationf("--max-tokens must be positive")
-			}
-			request.Input.Options.MaxOutputTokens = &parsed
-			index = next
-		case "--temperature":
-			value, next, err := directModelOptionValue(
-				args, index, "--temperature",
-			)
-			if err != nil {
-				return contract.GenerateRequest{}, options, err
-			}
-			parsed, err := strconv.ParseFloat(value, 64)
-			if err != nil {
-				return contract.GenerateRequest{}, options, cliValidationf(
-					"--temperature must be between 0 and 2",
-				)
-			}
-			if err := contract.ValidateTemperature(parsed); err != nil {
-				return contract.GenerateRequest{}, options, cliValidationf(
-					"--temperature: %v", err,
-				)
-			}
-			request.Input.Options.Temperature = &parsed
-			index = next
-		default:
-			if name == "--effort" {
-				value := strings.TrimPrefix(current, "--effort=")
-				if current == "--effort" {
-					var err error
-					value, index, err = directModelOptionValue(
-						args, index, "--effort",
-					)
-					if err != nil {
-						return contract.GenerateRequest{}, options, err
-					}
-				}
-				if _, err := command.ParseEffort(value); err != nil {
-					return contract.GenerateRequest{}, options, cliValidation(err)
-				}
-				return contract.GenerateRequest{}, options, cliValidationf(
-					"--effort is not supported for API profile %q",
-					profileID,
-				)
-			}
-			return contract.GenerateRequest{}, options, cliValidationf(
-				"unknown model input option: %s", current,
-			)
-		}
-	}
-	if options.Raw && options.Stream {
-		return contract.GenerateRequest{}, options, cliValidationf("--raw cannot be combined with --stream")
-	}
-	if requestFile != "" {
-		if prompt != "" || system != "" || len(imagePaths) > 0 ||
-			request.Input.Options.MaxOutputTokens != nil ||
-			request.Input.Options.Temperature != nil ||
-			request.Input.Options.Stream != nil ||
-			len(request.Input.Options.ExtraBody) > 0 {
-			return contract.GenerateRequest{}, options, cliValidationf(
-				"--request-file cannot be combined with prompt or request options",
-			)
-		}
-		value, err := readModelRequest(requestFile)
-		if err != nil {
-			return contract.GenerateRequest{}, options, err
-		}
-		request.Input = value
-	} else {
-		if prompt == "" {
-			value, err := readDirectStdin()
-			if err != nil {
-				return contract.GenerateRequest{}, options, err
-			}
-			prompt = value
-		}
-		if strings.TrimSpace(prompt) == "" && len(imagePaths) == 0 {
-			return contract.GenerateRequest{}, options, cliValidationf("model prompt is required")
-		}
-		message, err := buildUserMessage(prompt, imagePaths)
-		if err != nil {
-			return contract.GenerateRequest{}, options, err
-		}
-		request.Input.System = system
-		request.Input.Messages = []contract.Message{message}
-	}
-	if err := request.Validate(); err != nil {
-		return contract.GenerateRequest{}, options, cliValidation(err)
-	}
-	return request, options, nil
-}
-
-func directModelOptionValue(
-	args []string,
-	index int,
-	name string,
-) (string, int, error) {
-	index++
-	if index >= len(args) || strings.HasPrefix(args[index], "--") {
-		return "", index, cliValidationf("%s requires value", name)
-	}
-	return args[index], index, nil
-}
-
-func buildUserMessage(prompt string, imagePaths []string) (contract.Message, error) {
-	text := strings.TrimSpace(prompt)
-	if len(imagePaths) == 0 {
-		return contract.Message{Role: contract.RoleUser, Content: prompt}, nil
-	}
-	parts := make([]contract.ContentPart, 0, len(imagePaths)+1)
-	if text != "" {
-		parts = append(parts, contract.ContentPart{
-			Type: contract.ContentPartText, Text: prompt,
-		})
-	}
-	for _, path := range imagePaths {
-		part, err := loadImageContentPart(path)
-		if err != nil {
-			return contract.Message{}, err
-		}
-		parts = append(parts, part)
-	}
-	return contract.Message{Role: contract.RoleUser, ContentParts: parts}, nil
-}
-
-func loadImageContentPart(path string) (contract.ContentPart, error) {
-	data, err := strictjson.ReadRegularFileBytes(path, int64(contract.MaxDecodedImageBytes))
-	if err != nil {
-		if strictjson.IsValidation(err) {
-			return contract.ContentPart{}, cliValidation(fmt.Errorf("image %s: %w", path, err))
-		}
-		return contract.ContentPart{}, fmt.Errorf("image %s: %w", path, err)
-	}
-	mediaType := contract.DetectImageMediaType(data)
-	if mediaType == "" {
-		return contract.ContentPart{}, cliValidationf(
-			"image %s must be jpeg, png, gif, or webp", path,
-		)
-	}
-	encoded, err := contract.DataImageURL(mediaType, data)
-	if err != nil {
-		return contract.ContentPart{}, cliValidation(fmt.Errorf("image %s: %w", path, err))
-	}
-	return contract.ContentPart{
-		Type:     contract.ContentPartImageURL,
-		ImageURL: &contract.ImageURL{URL: encoded},
-	}, nil
-}
-
-func readModelRequest(path string) (contract.ModelRequest, error) {
-	var value contract.ModelRequest
-	var err error
-	if path == "-" {
-		err = strictjson.Decode(os.Stdin, 1<<20, &value)
-	} else {
-		err = strictjson.ReadRegularFile(path, 1<<20, &value)
-	}
-	if err != nil {
-		err = fmt.Errorf("decode model request: %w", err)
-		if strictjson.IsValidation(err) {
-			return contract.ModelRequest{}, cliValidation(err)
-		}
-		return contract.ModelRequest{}, err
-	}
-	if err := value.Validate(); err != nil {
-		return contract.ModelRequest{}, cliValidation(err)
-	}
-	return value, nil
-}
-
+// readDirectStdin 读取 session exec 的管道输入；终端输入不读取，超过 1 MiB 拒绝。
 func readDirectStdin() (string, error) {
 	info, err := os.Stdin.Stat()
 	if err != nil || info.Mode()&os.ModeCharDevice != 0 {

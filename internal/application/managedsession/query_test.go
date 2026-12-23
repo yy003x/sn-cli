@@ -4,12 +4,10 @@ import (
 	"errors"
 	"os"
 	"testing"
-
-	"github.com/yy003x/sn-cli/internal/domain/contract"
 )
 
 func TestSessionListUsesCanonicalFilterValidation(t *testing.T) {
-	service := newTestService(t, &scriptedGenerator{}, nil, nil)
+	service := newTestService(t, nil)
 	filter := ListFilter{State: "future"}
 	if _, err := service.List(filter); err == nil {
 		t.Fatal("Service accepted invalid Session list filter")
@@ -45,7 +43,7 @@ func TestSessionListUsesCanonicalFilterValidation(t *testing.T) {
 }
 
 func TestCreateWithIDPublishesExactIdentityOnce(t *testing.T) {
-	service := newTestService(t, &scriptedGenerator{}, nil, nil)
+	service := newTestService(t, nil)
 	sessionID := "session_11111111111111111111111111111111"
 	value, err := service.CreateWithID(sessionID, RetentionPinned)
 	if err != nil {
@@ -63,7 +61,7 @@ func TestCreateWithIDPublishesExactIdentityOnce(t *testing.T) {
 }
 
 func TestSessionCollectionQueriesRejectMissingSession(t *testing.T) {
-	service := newTestService(t, &scriptedGenerator{}, nil, nil)
+	service := newTestService(t, nil)
 	sessionID := "session_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 	tests := []struct {
 		name  string
@@ -100,42 +98,10 @@ func TestSessionCollectionQueriesRejectMissingSession(t *testing.T) {
 	}
 }
 
-func TestSubmitToolResultReturnsNotFoundForMissingTurnWithoutMutation(
-	t *testing.T,
-) {
-	service := newTestService(t, &scriptedGenerator{}, nil, nil)
-	value, err := service.Create(RetentionStandard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, err := service.Get(value.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, contractErr := service.SubmitToolResult(
-		value.ID,
-		"turn_00000000000000000000000000000000",
-		ToolResultInput{
-			ToolCallID: "call_missing", IdempotencyKey: "missing-turn",
-			Content: `{"ok":true}`,
-		},
-	)
-	if contractErr == nil || contractErr.Code != contract.ErrorNotFound {
-		t.Fatalf("error=%v, want not_found", contractErr)
-	}
-	after, err := service.Get(value.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after != before {
-		t.Fatalf("missing turn mutated Session: before=%#v after=%#v", before, after)
-	}
-}
-
 func TestDeleteMarksActiveAndBlockedSessionsAsConflict(t *testing.T) {
 	for _, state := range []SessionState{SessionActive, SessionBlocked} {
 		t.Run(string(state), func(t *testing.T) {
-			service := newTestService(t, &scriptedGenerator{}, nil, nil)
+			service := newTestService(t, nil)
 			value, err := service.Create(RetentionStandard)
 			if err != nil {
 				t.Fatal(err)

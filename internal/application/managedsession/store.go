@@ -765,7 +765,7 @@ func validateSessionFact(value Session) error {
 		}
 	}
 	switch value.LastProfileKind {
-	case "", profile.KindCommand, profile.KindModel:
+	case "", profile.KindCommand, legacyProfileKindAPI:
 	default:
 		return fmt.Errorf(
 			"unsupported last_profile_kind %q", value.LastProfileKind,
@@ -788,7 +788,7 @@ func validateTurnFact(value Turn) error {
 		return err
 	}
 	switch value.ProfileKind {
-	case profile.KindCommand, profile.KindModel:
+	case profile.KindCommand, legacyProfileKindAPI:
 	default:
 		return fmt.Errorf("unsupported profile_kind %q", value.ProfileKind)
 	}
@@ -820,7 +820,7 @@ func validateExecutionFact(value Execution) error {
 		return err
 	}
 	switch value.ProfileKind {
-	case profile.KindCommand, profile.KindModel:
+	case profile.KindCommand, legacyProfileKindAPI:
 	default:
 		return fmt.Errorf("unsupported profile_kind %q", value.ProfileKind)
 	}
@@ -881,29 +881,6 @@ func (store *Store) writeManifest(value ContextManifest) error {
 	}
 	store.hitMutationFailpoint("after_target_write", currentRelativePath)
 	return nil
-}
-
-func (store *Store) loadManifest(sessionID, turnID string) (ContextManifest, error) {
-	if err := identity.Validate(turnID, "turn"); err != nil {
-		return ContextManifest{}, err
-	}
-	var value ContextManifest
-	root, err := store.openSessionRoot(sessionID)
-	if err != nil {
-		return ContextManifest{}, err
-	}
-	defer root.close()
-	relativePath := filepath.Join("turns", turnID, "context-manifest.json")
-	if err := root.readStrictJSON(relativePath, maxFactLineBytes, &value); err != nil {
-		return ContextManifest{}, err
-	}
-	if value.SchemaVersion != SchemaVersion {
-		return ContextManifest{}, unsupportedFactSchema(
-			filepath.Join(store.sessionDir(sessionID), relativePath),
-			value.SchemaVersion,
-		)
-	}
-	return value, nil
 }
 
 func (store *Store) appendMessage(session *Session, value MessageRecord) error {
@@ -1001,39 +978,6 @@ func (store *Store) summaries(sessionID string) ([]SummaryRecord, error) {
 		},
 	)
 	return values, err
-}
-
-// summaryByID returns the most recent summary matching summaryID. A session may
-// carry a supersession chain of compactions over time, so the last match wins.
-func (store *Store) summaryByID(sessionID, summaryID string) (*SummaryRecord, error) {
-	records, err := store.summaries(sessionID)
-	if err != nil {
-		return nil, err
-	}
-	for index := len(records) - 1; index >= 0; index-- {
-		if records[index].SummaryID == summaryID {
-			return &records[index], nil
-		}
-	}
-	return nil, fmt.Errorf("%w: summary %s not found in session %s", ErrConflict, summaryID, sessionID)
-}
-
-// appendSummary appends one compaction record to summaries.jsonl. It must be
-// called within store.withLock, like appendMessage/appendEvent.
-func (store *Store) appendSummary(sessionID string, value SummaryRecord) error {
-	if err := validateSummaryRecord(value); err != nil {
-		return fmt.Errorf("session %s append summary: %w", sessionID, err)
-	}
-	path := filepath.Join(store.sessionDir(sessionID), "summaries.jsonl")
-	relativePath, err := store.prepareAppend(sessionID, path)
-	if err != nil {
-		return err
-	}
-	if err := store.appendMutationJSONLine(sessionID, relativePath, value); err != nil {
-		return err
-	}
-	store.hitMutationFailpoint("after_target_write", relativePath)
-	return nil
 }
 
 func validateSummaryRecord(value SummaryRecord) error {

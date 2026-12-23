@@ -17,8 +17,6 @@ func printLocalHelp(topic string, out *cliOutput) error {
 	topics := []helpTopic{
 		{"tui", "Start a configured tool", []string{"sn-cli <profile> [args]"}},
 		{"exec", "Execute a CLI profile", []string{"sn-cli exec <profile> [options] [prompt]"}},
-		{"call", "Call an API profile", []string{"sn-cli [--json] call <profile> [--raw] [options] [prompt]"}},
-		{"auth", "Manage local Codex credentials", []string{"sn-cli auth", "sn-cli [--json] auth login|status|logout openai-codex"}},
 		{"doctor", "Inspect local profiles and executables", []string{"sn-cli doctor [--json] [profile]"}},
 		{"profile", "Inspect profile declarations", []string{"sn-cli [--json] profile list|show|check [profile]"}},
 		{"session", "Control external agents or a file-backed execution session", []string{sessionUsage}},

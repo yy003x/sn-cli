@@ -1,6 +1,9 @@
 package managedsession
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -20,13 +23,25 @@ func summaryTestRecord(sessionID string) SummaryRecord {
 	}
 }
 
-// summaries.jsonl is optional infrastructure in this increment (nothing writes
-// it yet outside tests). These tests lock in the append/read/lookup/validation
-// contract that B1 will rely on.
+// summaries.jsonl 只由迁移前的 API Turn 写入；这些测试锁定历史文件仍可读取并校验。
+func writeHistoricalSummaries(t *testing.T, store *Store, records ...SummaryRecord) {
+	t.Helper()
+	var data []byte
+	for _, record := range records {
+		line, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data = append(append(data, line...), '\n')
+	}
+	path := filepath.Join(store.sessionDir(mutationTestSessionID), "summaries.jsonl")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
 
-func TestSummaryAppendRoundTripAndLookup(t *testing.T) {
-	root := t.TempDir()
-	store := newMutationTestStore(t, root)
+func TestHistoricalSummariesRemainReadableAndValidated(t *testing.T) {
+	store := newMutationTestStore(t, t.TempDir())
 	seedMutationTestSession(t, store, false)
 
 	if records, err := store.summaries(mutationTestSessionID); err != nil {
@@ -36,98 +51,33 @@ func TestSummaryAppendRoundTripAndLookup(t *testing.T) {
 	}
 
 	record := summaryTestRecord(mutationTestSessionID)
-	if err := store.withLock(mutationTestSessionID, func() error {
-		return store.appendSummary(mutationTestSessionID, record)
-	}); err != nil {
-		t.Fatalf("appendSummary: %v", err)
-	}
-
+	writeHistoricalSummaries(t, store, record)
 	records, err := store.summaries(mutationTestSessionID)
 	if err != nil {
 		t.Fatalf("summaries read: %v", err)
 	}
-	if len(records) != 1 {
-		t.Fatalf("expected 1 summary, got %d", len(records))
-	}
-	got := records[0]
-	if got.SummaryID != record.SummaryID ||
-		got.RangeStartSeq != 1 || got.RangeEndSeq != 4 ||
-		got.CompactedRangeDigest != record.CompactedRangeDigest {
-		t.Fatalf("round-trip lost fields: %#v", got)
-	}
-
-	found, err := store.summaryByID(mutationTestSessionID, record.SummaryID)
-	if err != nil || found == nil || found.SummaryID != record.SummaryID {
-		t.Fatalf("summaryByID hit: %#v err=%v", found, err)
-	}
-	if _, err := store.summaryByID(
-		mutationTestSessionID, "summary_does_not_exist",
-	); err == nil {
-		t.Fatal("summaryByID missing should error")
-	}
-}
-
-func TestSummaryLatestByIDWins(t *testing.T) {
-	root := t.TempDir()
-	store := newMutationTestStore(t, root)
-	seedMutationTestSession(t, store, false)
-
-	first := summaryTestRecord(mutationTestSessionID)
-	second := first
-	second.RangeEndSeq = 8
-	second.CompactedRangeDigest = "sha256:range-v2"
-	for _, record := range []SummaryRecord{first, second} {
-		if err := store.withLock(mutationTestSessionID, func() error {
-			return store.appendSummary(mutationTestSessionID, record)
-		}); err != nil {
-			t.Fatalf("appendSummary: %v", err)
-		}
-	}
-	found, err := store.summaryByID(mutationTestSessionID, first.SummaryID)
-	if err != nil {
-		t.Fatalf("summaryByID: %v", err)
-	}
-	if found.RangeEndSeq != 8 || found.CompactedRangeDigest != "sha256:range-v2" {
-		t.Fatalf("expected latest summary to win: %#v", found)
-	}
-}
-
-func TestAppendSummaryRejectsInvalidRecord(t *testing.T) {
-	root := t.TempDir()
-	store := newMutationTestStore(t, root)
-	seedMutationTestSession(t, store, false)
-
-	bad := summaryTestRecord(mutationTestSessionID)
-	bad.SummaryVersion = 5
-	err := store.withLock(mutationTestSessionID, func() error {
-		return store.appendSummary(mutationTestSessionID, bad)
-	})
-	if err == nil {
-		t.Fatal("appendSummary should reject invalid record")
-	}
-	if records, _ := store.summaries(mutationTestSessionID); len(records) != 0 {
-		t.Fatalf("invalid summary was persisted: %#v", records)
-	}
-	if err := store.validateSessionRootLayout(mutationTestSessionID); err != nil {
-		t.Fatalf("root layout after rejected append: %v", err)
-	}
-}
-
-func TestSummaryAllowedByLayoutAndValidated(t *testing.T) {
-	root := t.TempDir()
-	store := newMutationTestStore(t, root)
-	seedMutationTestSession(t, store, false)
-
-	if err := store.withLock(mutationTestSessionID, func() error {
-		return store.appendSummary(mutationTestSessionID, summaryTestRecord(mutationTestSessionID))
-	}); err != nil {
-		t.Fatalf("appendSummary: %v", err)
+	if len(records) != 1 || records[0].SummaryID != record.SummaryID ||
+		records[0].RangeStartSeq != 1 || records[0].RangeEndSeq != 4 ||
+		records[0].CompactedRangeDigest != record.CompactedRangeDigest {
+		t.Fatalf("round-trip lost fields: %#v", records)
 	}
 	if err := store.validateSessionRootLayout(mutationTestSessionID); err != nil {
 		t.Fatalf("summaries.jsonl not allowed by root layout: %v", err)
 	}
 	if err := store.validateSummaryFacts(mutationTestSessionID); err != nil {
 		t.Fatalf("validateSummaryFacts: %v", err)
+	}
+}
+
+func TestHistoricalSummariesRejectInvalidRecord(t *testing.T) {
+	store := newMutationTestStore(t, t.TempDir())
+	seedMutationTestSession(t, store, false)
+
+	bad := summaryTestRecord(mutationTestSessionID)
+	bad.SummaryVersion = 5
+	writeHistoricalSummaries(t, store, bad)
+	if err := store.validateSummaryFacts(mutationTestSessionID); err == nil {
+		t.Fatal("invalid historical summary was accepted")
 	}
 }
 

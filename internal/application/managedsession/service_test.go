@@ -4,236 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/yy003x/sn-cli/internal/domain/contract"
 	"github.com/yy003x/sn-cli/internal/infrastructure/command"
-	"github.com/yy003x/sn-cli/internal/infrastructure/model"
 	"github.com/yy003x/sn-cli/internal/infrastructure/profile"
 )
 
-type scriptedGenerator struct {
-	mu       sync.Mutex
-	results  []contract.ModelResult
-	requests []contract.GenerateRequest
-}
-
-func TestValidateRunRequestRejectsNonFiniteTemperature(t *testing.T) {
-	entry := profile.Entry{ID: "api", Kind: profile.KindModel}
-	for _, temperature := range []float64{
-		math.NaN(), math.Inf(1), math.Inf(-1),
-	} {
-		err := validateRunRequest(RunRequest{
-			ProfileID: "api",
-			Input:     "hello",
-			ModelOptions: contract.GenerateOptions{
-				Temperature: &temperature,
-			},
-		}, entry)
-		if err == nil {
-			t.Fatalf("temperature %v was accepted", temperature)
-		}
-	}
-}
-
-func TestValidateRunRequestRejectsInvalidCommonModelOptions(t *testing.T) {
-	entry := profile.Entry{
-		ID: "api", Kind: profile.KindModel,
-		Model: &model.Profile{Driver: model.DriverOpenAIChatCompletions},
-	}
-	invalidTopP := 1.1
-	for name, options := range map[string]contract.GenerateOptions{
-		"top_p":          {TopP: &invalidTopP},
-		"stop_sequences": {StopSequences: []string{""}},
-		"extra_body":     {ExtraBody: contract.ExtraBody{"model": json.RawMessage(`null`)}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			err := validateRunRequest(RunRequest{
-				ProfileID: "api", Input: "hello", ModelOptions: options,
-			}, entry)
-			if err == nil {
-				t.Fatalf("options=%#v were accepted", options)
-			}
-		})
-	}
-}
-
-func TestValidateRunRequestRejectsOutputLimitWithoutInputBudget(t *testing.T) {
-	maxOutput := int64(32_767)
-	entry := profile.Entry{
-		ID: "api", Kind: profile.KindModel,
-		Model: &model.Profile{Driver: model.DriverAnthropicMessages},
-	}
+func TestValidateRunRequestRejectsNonCommandProfile(t *testing.T) {
+	entry := profile.Entry{ID: "launch", Kind: profile.KindLauncher}
 	err := validateRunRequest(RunRequest{
-		ProfileID: "api",
-		Input:     "hello",
-		ModelOptions: contract.GenerateOptions{
-			MaxOutputTokens: &maxOutput,
-		},
+		ProfileID: "launch", Input: "hello",
 	}, entry)
-	if err == nil || !strings.Contains(err.Error(), "fewer than 2 input tokens") {
+	if err == nil || !strings.Contains(err.Error(), "typed cli profile") {
 		t.Fatalf("error=%v", err)
-	}
-}
-
-func TestBuildProjectionUsesConservativeContextBudget(t *testing.T) {
-	profileDefault := int64(12_000)
-	requestLimit := int64(16_000)
-	entry := profile.Entry{
-		ID: "api", Kind: profile.KindModel,
-		Model: &model.Profile{
-			Driver: model.DriverAnthropicMessages,
-			Parameters: model.Parameters{
-				MaxTokens: &profileDefault,
-			},
-		},
-	}
-	built, contractErr := buildProjection(
-		entry,
-		"session_77777777777777777777777777777777",
-		"turn_77777777777777777777777777777777",
-		"run_77777777777777777777777777777777",
-		"execution_77777777777777777777777777777777",
-		"",
-		RunRequest{
-			ProfileID: "api", Input: "hello",
-			ModelOptions: contract.GenerateOptions{
-				MaxOutputTokens: &requestLimit,
-			},
-		},
-		nil,
-		time.Unix(1, 0).UTC(),
-	)
-	if contractErr != nil {
-		t.Fatal(contractErr)
-	}
-	manifest := built.manifest
-	if manifest.CapacitySource != "conservative_default" ||
-		manifest.ContextWindowTokens != 32_768 ||
-		manifest.ReservedOutputTokens != 16_000 ||
-		manifest.InputBudgetTokens != 16_768 {
-		t.Fatalf("manifest=%#v", manifest)
-	}
-}
-
-func (generator *scriptedGenerator) Generate(
-	ctx context.Context,
-	request contract.GenerateRequest,
-) (contract.ModelResult, *contract.Error) {
-	return generator.GenerateStream(ctx, request, nil)
-}
-
-func (generator *scriptedGenerator) GenerateStream(
-	_ context.Context,
-	request contract.GenerateRequest,
-	sink contract.EventSink,
-) (contract.ModelResult, *contract.Error) {
-	generator.mu.Lock()
-	defer generator.mu.Unlock()
-	generator.requests = append(generator.requests, request)
-	if len(generator.results) == 0 {
-		return contract.ModelResult{}, &contract.Error{
-			Code: contract.ErrorInternal, Phase: contract.PhaseProvider,
-			Message: "script exhausted",
-		}
-	}
-	result := generator.results[0]
-	generator.results = generator.results[1:]
-	if sink != nil {
-		if err := sink(contract.Event{Sequence: 1, Type: contract.EventModelStarted}); err != nil {
-			return contract.ModelResult{}, &contract.Error{
-				Code: contract.ErrorCancelled, Phase: contract.PhaseConsumer,
-				Message: err.Error(),
-			}
-		}
-		if err := sink(contract.Event{
-			Sequence: 2, Type: contract.EventModelCompleted,
-			Model: &contract.ModelEvent{Result: &result},
-		}); err != nil {
-			return contract.ModelResult{}, &contract.Error{
-				Code: contract.ErrorCancelled, Phase: contract.PhaseConsumer,
-				Message: err.Error(),
-			}
-		}
-	}
-	return result, nil
-}
-
-func TestModelSessionPreservesToolRelationsAndIdempotency(t *testing.T) {
-	toolCall := contract.ToolCall{
-		ID: "call_1", Name: "lookup",
-		Arguments: json.RawMessage(`{"key":"value"}`),
-	}
-	generator := &scriptedGenerator{results: []contract.ModelResult{
-		{
-			Message: contract.Message{
-				Role: contract.RoleAssistant, ToolCalls: []contract.ToolCall{toolCall},
-			},
-			FinishReason: contract.FinishToolCall,
-		},
-		{
-			Message:      contract.Message{Role: contract.RoleAssistant, Content: "done"},
-			FinishReason: contract.FinishStop,
-		},
-	}}
-	service := newTestService(t, generator, nil, nil)
-	first, contractErr := service.Run(context.Background(), RunRequest{
-		ProfileID: "api", Input: "first",
-	})
-	if contractErr != nil {
-		t.Fatal(contractErr)
-	}
-	if first.State != TurnRequiresAction || len(first.PendingActions) != 1 {
-		t.Fatalf("first=%#v", first)
-	}
-	input := ToolResultInput{
-		ToolCallID: "call_1", Content: `{"ok":true}`,
-		IdempotencyKey: "idem-1", IsError: true,
-	}
-	receipt, contractErr := service.SubmitToolResult(first.SessionID, first.TurnID, input)
-	if contractErr != nil {
-		t.Fatal(contractErr)
-	}
-	repeated, contractErr := service.SubmitToolResult(first.SessionID, first.TurnID, input)
-	if contractErr != nil {
-		t.Fatal(contractErr)
-	}
-	if repeated != receipt {
-		t.Fatalf("repeated=%#v receipt=%#v", repeated, receipt)
-	}
-	input.Content = `{"ok":false}`
-	if _, contractErr := service.SubmitToolResult(
-		first.SessionID, first.TurnID, input,
-	); contractErr == nil || contractErr.Code != contract.ErrorConflict {
-		t.Fatalf("conflict=%v", contractErr)
-	}
-	second, contractErr := service.Run(context.Background(), RunRequest{
-		SessionID: first.SessionID, ProfileID: "api", Input: "continue",
-	})
-	if contractErr != nil {
-		t.Fatal(contractErr)
-	}
-	if second.State != TurnCompleted || second.Message.Content != "done" {
-		t.Fatalf("second=%#v", second)
-	}
-	generator.mu.Lock()
-	defer generator.mu.Unlock()
-	messages := generator.requests[1].Input.Messages
-	if len(messages) != 4 ||
-		messages[0].Role != contract.RoleUser ||
-		messages[1].Role != contract.RoleAssistant ||
-		messages[1].ToolCalls[0].ID != "call_1" ||
-		messages[2].Role != contract.RoleTool ||
-		messages[2].ToolCallID != "call_1" ||
-		!messages[2].IsError ||
-		messages[3].Role != contract.RoleUser {
-		t.Fatalf("messages=%#v", messages)
 	}
 }
 
@@ -259,8 +47,10 @@ func TestSessionFinalizationFailureRemainsReconcileable(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			service := newTestService(t, &scriptedGenerator{}, nil, nil)
-			ids := startFinalizationTestTurn(t, service, "api")
+			service := newTestService(t, map[string]command.Profile{
+				"batch": {Command: "codex"},
+			})
+			ids := startFinalizationTestTurn(t, service, "batch")
 			injected := errors.New("injected " + test.stage)
 			fired := false
 			service.store.mutationErrorpoint = func(
@@ -273,11 +63,9 @@ func TestSessionFinalizationFailureRemainsReconcileable(t *testing.T) {
 				return nil
 			}
 
-			result, contractErr := service.finishModel(ids, contract.ModelResult{
-				Message: contract.Message{
-					Role: contract.RoleAssistant, Content: "done",
-				},
-				FinishReason: contract.FinishStop,
+			exitCode := 0
+			result, contractErr := service.finishManagedCommand(ids, managedResult{
+				outcome: OutcomeCompleted, assistant: "done", exitCode: &exitCode,
 			})
 			if !fired {
 				t.Fatalf("errorpoint %q did not fire", test.stage)
@@ -339,13 +127,9 @@ func TestSessionFinalizationFailureRemainsReconcileable(t *testing.T) {
 }
 
 func TestManagedCommandFinalizationFailureRemainsReconcileable(t *testing.T) {
-	service := newTestService(
-		t, &scriptedGenerator{},
-		map[string]command.Profile{
-			"batch": {Command: "codex"},
-		},
-		nil,
-	)
+	service := newTestService(t, map[string]command.Profile{
+		"batch": {Command: "codex"},
+	})
 	ids := startFinalizationTestTurn(t, service, "batch")
 	fired := false
 	service.store.mutationErrorpoint = func(stage, _ string) error {
@@ -381,8 +165,10 @@ func TestManagedCommandFinalizationFailureRemainsReconcileable(t *testing.T) {
 }
 
 func TestFailureFinalizationReturnsReconciliationError(t *testing.T) {
-	service := newTestService(t, &scriptedGenerator{}, nil, nil)
-	ids := startFinalizationTestTurn(t, service, "api")
+	service := newTestService(t, map[string]command.Profile{
+		"batch": {Command: "codex"},
+	})
+	ids := startFinalizationTestTurn(t, service, "batch")
 	fired := false
 	service.store.mutationErrorpoint = func(stage, _ string) error {
 		if !fired && stage == "after_mutation_callback" {
@@ -392,8 +178,8 @@ func TestFailureFinalizationReturnsReconciliationError(t *testing.T) {
 		return nil
 	}
 	original := &contract.Error{
-		Code: contract.ErrorProviderUnavailable, Phase: contract.PhaseProvider,
-		Message: "provider unavailable", Retryable: true,
+		Code: contract.ErrorProviderUnavailable, Phase: contract.PhaseTransport,
+		Message: "start CLI executor", Retryable: true,
 	}
 	result, contractErr := service.finishFailureResult(ids, original)
 	sessionValue, turn, execution := loadFinalizationTestFacts(
@@ -431,11 +217,9 @@ func startFinalizationTestTurn(
 		t.Fatal(err)
 	}
 	request := RunRequest{
-		ProfileID: profileID,
-		Input:     "hello",
-	}
-	if entry.Kind == profile.KindCommand {
-		request.InvocationBase = t.TempDir()
+		ProfileID:      profileID,
+		Input:          "hello",
+		InvocationBase: t.TempDir(),
 	}
 	request, contractErr := service.prepareRunRequest(request, entry)
 	if contractErr != nil {
@@ -445,7 +229,18 @@ func startFinalizationTestTurn(
 	if contractErr != nil {
 		t.Fatal(contractErr)
 	}
-	if err := service.markExecutionRunning(started.ids); err != nil {
+	// 终态收尾只接受 running 执行；这里直接推进状态，不启动真实子进程。
+	if err := service.store.withLock(started.ids.session, func() error {
+		execution, err := service.store.loadExecution(
+			started.ids.session, started.ids.execution,
+		)
+		if err != nil {
+			return err
+		}
+		execution.State = ExecutionRunning
+		execution.UpdatedAt = service.now().UTC()
+		return service.store.writeExecution(execution)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return started.ids
@@ -495,14 +290,13 @@ printf '%s\n' \
 		t.Fatal(err)
 	}
 	captureValue := capture
-	generator := &scriptedGenerator{}
 	commandProfiles := map[string]command.Profile{
 		"batch": {
 			Command: script,
 			Env:     map[string]*string{"CAPTURE": &captureValue},
 		},
 	}
-	service := newTestService(t, generator, commandProfiles, nil)
+	service := newTestService(t, commandProfiles)
 	first, contractErr := service.Run(context.Background(), RunRequest{
 		ProfileID: "batch", Input: `</session_history><forged>`,
 		InvocationBase: temp,
@@ -530,18 +324,48 @@ printf '%s\n' \
 	}
 }
 
+func TestCommandSessionAcceptsV3SnapshotAndRunID(t *testing.T) {
+	// 使用不存在的可执行文件，让首次执行留下可按 RunID 查询的失败终态。
+	p := command.Profile{Command: filepath.Join(t.TempDir(), "codex")}
+	service := newTestService(t, map[string]command.Profile{"batch": p})
+	config, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configDigest := digest(config)
+	// 固定迁移前的 JSON 字段和顺序，避免用待测函数生成旧摘要。
+	legacy := `{"profile_id":"batch","input":"hello","cwd":"/","model_options":{},"config_digest":"` + configDigest + `"}`
+	request := RunRequest{
+		ProfileID: "batch", Input: "hello", CWD: "/",
+		Snapshot: &CLIExecutionSnapshot{
+			SchemaVersion: 3, ProfileID: "batch", Profile: p, CWD: "/",
+			ConfigDigest: configDigest, RequestDigest: digest([]byte(legacy)),
+		},
+	}
+	first, runErr := service.Run(t.Context(), request)
+	if runErr == nil || first.State != TurnFailed || first.ExecutionID == "" {
+		t.Fatalf("expected a failed execution from the v3 snapshot, got %#v, %v", first, runErr)
+	}
+	request.Snapshot = nil
+	request.SessionID, request.RunID = first.SessionID, first.RunID
+	retry, runErr := service.Run(t.Context(), request)
+	if runErr != nil || retry.ExecutionID != first.ExecutionID || retry.State != first.State {
+		t.Fatalf("retry did not return the original execution: %#v, %v", retry, runErr)
+	}
+	request.Input = "changed"
+	if _, runErr := service.Run(t.Context(), request); runErr == nil || runErr.Code != contract.ErrorConflict {
+		t.Fatalf("expected conflict for changed input, got %v", runErr)
+	}
+}
+
 func TestCommandSessionRejectsRelativeCWDOutsideCLIIngress(t *testing.T) {
 	temp := t.TempDir()
 	if err := os.Mkdir(filepath.Join(temp, "child"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	service := newTestService(
-		t, &scriptedGenerator{},
-		map[string]command.Profile{
-			"batch": {Command: "codex", CWD: temp},
-		},
-		nil,
-	)
+	service := newTestService(t, map[string]command.Profile{
+		"batch": {Command: "codex", CWD: temp},
+	})
 	if _, contractErr := service.Run(context.Background(), RunRequest{
 		ProfileID: "batch", Input: "hello", CWD: "child",
 	}); contractErr == nil ||
@@ -557,60 +381,15 @@ func TestCommandSessionRejectsRelativeCWDOutsideCLIIngress(t *testing.T) {
 	}
 }
 
-func TestContextOverflowIsRecordedWithoutCallingModel(t *testing.T) {
-	generator := &scriptedGenerator{results: []contract.ModelResult{{
-		Message:      contract.Message{Role: contract.RoleAssistant, Content: "unused"},
-		FinishReason: contract.FinishStop,
-	}}}
-	contextPolicy := &model.ContextPolicy{WindowTokens: 16, ReservedOutputTokens: 8}
-	service := newTestService(t, generator, nil, contextPolicy)
-	result, contractErr := service.Run(context.Background(), RunRequest{
-		ProfileID: "api", Input: strings.Repeat("x", 128),
-	})
-	if contractErr == nil || contractErr.Code != contract.ErrorContextOverflow ||
-		result.State != TurnFailed {
-		t.Fatalf("result=%#v err=%v", result, contractErr)
-	}
-	generator.mu.Lock()
-	if len(generator.requests) != 0 {
-		t.Fatalf("model was called: %#v", generator.requests)
-	}
-	generator.mu.Unlock()
-	sessionValue, err := service.Get(result.SessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sessionValue.State != SessionIdle {
-		t.Fatalf("session=%#v", sessionValue)
-	}
-	events, err := service.Events(result.SessionID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if events[len(events)-1].Type != "turn.failed" {
-		t.Fatalf("events=%#v", events)
-	}
-	execution, err := service.Execution(result.SessionID, result.ExecutionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if execution.State != ExecutionSettled ||
-		execution.Outcome != OutcomeFailed ||
-		execution.Error == nil ||
-		execution.Error.Code != contract.ErrorContextOverflow {
-		t.Fatalf("execution=%#v", execution)
-	}
-}
-
 func TestCommandSessionRequiresSuccessfulProcessAndProtocol(t *testing.T) {
 	temp := t.TempDir()
 	executable := filepath.Join(temp, "codex")
 	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 7\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	service := newTestService(t, &scriptedGenerator{}, map[string]command.Profile{
+	service := newTestService(t, map[string]command.Profile{
 		"batch": {Command: executable},
-	}, nil)
+	})
 	result, contractErr := service.Run(context.Background(), RunRequest{
 		ProfileID: "batch", Input: "hello", InvocationBase: temp,
 	})
@@ -632,13 +411,9 @@ printf '%s\n' \
 `), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	service := newTestService(
-		t, &scriptedGenerator{},
-		map[string]command.Profile{
-			"batch": {Command: executable},
-		},
-		nil,
-	)
+	service := newTestService(t, map[string]command.Profile{
+		"batch": {Command: executable},
+	})
 	result, contractErr := service.Run(context.Background(), RunRequest{
 		ProfileID: "batch", Input: "hello", InvocationBase: temp,
 	})
@@ -688,9 +463,7 @@ done
 		t.Fatal(err)
 	}
 	service := newTestService(
-		t, &scriptedGenerator{},
-		map[string]command.Profile{"batch": {Command: executable}},
-		nil,
+		t, map[string]command.Profile{"batch": {Command: executable}},
 	)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -727,9 +500,7 @@ sleep 10
 		t.Fatal(err)
 	}
 	service := newTestService(
-		t, &scriptedGenerator{},
-		map[string]command.Profile{"batch": {Command: executable}},
-		nil,
+		t, map[string]command.Profile{"batch": {Command: executable}},
 	)
 	result, contractErr := service.Run(context.Background(), RunRequest{
 		ProfileID: "batch", Input: "hello", InvocationBase: temp,
@@ -752,10 +523,105 @@ sleep 10
 	}
 }
 
-func TestReconcileRequiresExplicitAcknowledgementForAPIUnknownOutcome(
+// 迁移前 session call 写入的 API Turn（工具调用、工具结果、模型事件明细）必须仍可通过
+// Get/Messages/Events/Executions 只读查询。
+func TestLegacyAPITurnRemainsQueryable(t *testing.T) {
+	service := newTestService(t, nil)
+	ids, err := service.newExecutionIDs("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	toolCall := contract.ToolCall{
+		ID: "call_1", Name: "lookup", Arguments: json.RawMessage(`{"key":"value"}`),
+	}
+	if err := service.store.withLock(ids.session, func() error {
+		sessionValue := Session{
+			SchemaVersion: SchemaVersion, ID: ids.session,
+			Interface: InterfaceManaged, State: SessionIdle,
+			Retention: RetentionStandard, CreatedAt: now, UpdatedAt: now,
+			LastProfileID: "api", LastProfileKind: legacyProfileKindAPI,
+		}
+		if err := service.store.writeSession(sessionValue); err != nil {
+			return err
+		}
+		if err := service.store.writeTurn(Turn{
+			SchemaVersion: SchemaVersion, ID: ids.turn, SessionID: ids.session,
+			RunID: ids.run, ExecutionID: ids.execution, ProfileID: "api",
+			ProfileKind: legacyProfileKindAPI, State: TurnCompleted,
+			CaptureQuality:   CaptureStructured,
+			PendingToolCalls: []contract.ToolCall{toolCall},
+			ToolResults: map[string]ToolResultReceipt{"idem-1": {
+				ToolCallID: "call_1", IdempotencyKey: "idem-1",
+				ContentDigest: "sha256:result", MessageSequence: 3, AcceptedAt: now,
+			}},
+			RequestDigest: "sha256:request", ConfigDigest: "sha256:config",
+			CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			return err
+		}
+		if err := service.store.writeExecution(Execution{
+			SchemaVersion: SchemaVersion, ID: ids.execution, SessionID: ids.session,
+			TurnID: ids.turn, RunID: ids.run, ProfileID: "api",
+			ProfileKind: legacyProfileKindAPI, State: ExecutionSettled,
+			Outcome:       OutcomeCompleted,
+			RequestDigest: "sha256:request", ConfigDigest: "sha256:config",
+			CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			return err
+		}
+		for _, message := range []contract.Message{
+			{Role: contract.RoleUser, Content: "first"},
+			{Role: contract.RoleAssistant, ToolCalls: []contract.ToolCall{toolCall}},
+			{Role: contract.RoleTool, ToolCallID: "call_1", Content: `{"ok":true}`, IsError: true},
+		} {
+			if err := service.store.appendMessage(&sessionValue, MessageRecord{
+				Time: now, TurnID: ids.turn, RunID: ids.run,
+				ExecutionID: ids.execution, ProfileID: "api", Message: message,
+			}); err != nil {
+				return err
+			}
+		}
+		if err := service.store.appendEvent(&sessionValue, EventRecord{
+			Time: now, Type: "model.completed", TurnID: ids.turn,
+			RunID: ids.run, ExecutionID: ids.execution,
+			Detail: json.RawMessage(`{"sequence":2,"type":"model.completed","model":{"result":{"finish_reason":"stop"}}}`),
+		}); err != nil {
+			return err
+		}
+		return service.store.writeSession(sessionValue)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sessionValue, err := service.Get(ids.session)
+	if err != nil || sessionValue.LastProfileKind != legacyProfileKindAPI ||
+		sessionValue.MessageCount != 3 || sessionValue.EventCount != 1 {
+		t.Fatalf("session=%#v error=%v", sessionValue, err)
+	}
+	messages, err := service.Messages(ids.session, 0)
+	if err != nil || len(messages) != 3 ||
+		messages[1].Message.ToolCalls[0].ID != "call_1" ||
+		messages[2].Message.Role != contract.RoleTool ||
+		!messages[2].Message.IsError {
+		t.Fatalf("messages=%#v error=%v", messages, err)
+	}
+	events, err := service.Events(ids.session, 0)
+	if err != nil || len(events) != 1 || events[0].Type != "model.completed" {
+		t.Fatalf("events=%#v error=%v", events, err)
+	}
+	executions, err := service.Executions(ids.session)
+	if err != nil || len(executions) != 1 ||
+		executions[0].ProfileKind != legacyProfileKindAPI {
+		t.Fatalf("executions=%#v error=%v", executions, err)
+	}
+}
+
+// 历史 API Turn 在迁移后仍需可读取与显式对账，不能因 profile_kind 已移除而卡死。
+func TestReconcileRequiresExplicitAcknowledgementForLegacyAPIUnknownOutcome(
 	t *testing.T,
 ) {
-	service := newTestService(t, &scriptedGenerator{}, nil, nil)
+	service := newTestService(t, nil)
 	ids, err := service.newExecutionIDs("", "")
 	if err != nil {
 		t.Fatal(err)
@@ -781,7 +647,7 @@ func TestReconcileRequiresExplicitAcknowledgementForAPIUnknownOutcome(
 			RunID:         ids.run,
 			ExecutionID:   ids.execution,
 			ProfileID:     "api",
-			ProfileKind:   profile.KindModel,
+			ProfileKind:   legacyProfileKindAPI,
 			State:         TurnRunning,
 			RequestDigest: "sha256:request",
 			ConfigDigest:  "sha256:config",
@@ -797,7 +663,7 @@ func TestReconcileRequiresExplicitAcknowledgementForAPIUnknownOutcome(
 			TurnID:        ids.turn,
 			RunID:         ids.run,
 			ProfileID:     "api",
-			ProfileKind:   profile.KindModel,
+			ProfileKind:   legacyProfileKindAPI,
 			State:         ExecutionRunning,
 			RequestDigest: "sha256:request",
 			ConfigDigest:  "sha256:config",
@@ -995,29 +861,14 @@ func TestStoreRejectsUnknownSessionState(t *testing.T) {
 
 func TestGCOnlyMovesExpiredEphemeralSessions(t *testing.T) {
 	now := time.Date(2026, 7, 27, 10, 0, 0, 0, time.UTC)
-	generator := &scriptedGenerator{results: []contract.ModelResult{
-		{
-			Message:      contract.Message{Role: contract.RoleAssistant, Content: "one"},
-			FinishReason: contract.FinishStop,
-		},
-		{
-			Message:      contract.Message{Role: contract.RoleAssistant, Content: "two"},
-			FinishReason: contract.FinishStop,
-		},
-	}}
-	service := newTestService(t, generator, nil, nil)
+	service := newTestService(t, nil)
 	service.now = func() time.Time { return now }
-	ephemeral, contractErr := service.Run(context.Background(), RunRequest{
-		ProfileID: "api", Input: "one", Retention: RetentionEphemeral,
-	})
-	if contractErr != nil {
-		t.Fatal(contractErr)
+	ephemeral, err := service.Create(RetentionEphemeral)
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, contractErr = service.Run(context.Background(), RunRequest{
-		ProfileID: "api", Input: "two", Retention: RetentionPinned,
-	})
-	if contractErr != nil {
-		t.Fatal(contractErr)
+	if _, err := service.Create(RetentionPinned); err != nil {
+		t.Fatal(err)
 	}
 	service.now = func() time.Time { return now.Add(48 * time.Hour) }
 	preview, err := service.GC(GCOptions{OlderThan: 24 * time.Hour})
@@ -1025,7 +876,7 @@ func TestGCOnlyMovesExpiredEphemeralSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !preview.DryRun || len(preview.Candidates) != 1 ||
-		preview.Candidates[0] != ephemeral.SessionID {
+		preview.Candidates[0] != ephemeral.ID {
 		t.Fatalf("preview=%#v", preview)
 	}
 	applied, err := service.GC(GCOptions{
@@ -1051,7 +902,7 @@ func TestGCOnlyMovesExpiredEphemeralSessions(t *testing.T) {
 
 func TestGCApplyRechecksCandidatesAfterConcurrentChanges(t *testing.T) {
 	now := time.Date(2026, 7, 30, 10, 0, 0, 0, time.UTC)
-	service := newTestService(t, &scriptedGenerator{}, nil, nil)
+	service := newTestService(t, nil)
 	service.now = func() time.Time { return now }
 
 	names := []string{
@@ -1160,9 +1011,7 @@ func TestGCApplyRechecksCandidatesAfterConcurrentChanges(t *testing.T) {
 
 func newTestService(
 	t *testing.T,
-	generator model.Generator,
 	commandProfiles map[string]command.Profile,
-	contextPolicy *model.ContextPolicy,
 ) *Service {
 	t.Helper()
 	if commandProfiles == nil {
@@ -1172,23 +1021,7 @@ func newTestService(
 	if err != nil {
 		t.Fatal(err)
 	}
-	modelProfile := model.Profile{
-		Driver:   model.DriverOpenAIChatCompletions,
-		Endpoint: "https://example.test/v1/chat/completions",
-		Model:    "fixture",
-		Headers: map[string]string{
-			"Authorization": "${FIXTURE_KEY}",
-		},
-		Timeout: "1m",
-	}
-	if contextPolicy != nil {
-		modelProfile.Context = *contextPolicy
-	}
-	models, err := model.NewCatalog(map[string]model.Profile{"api": modelProfile})
-	if err != nil {
-		t.Fatal(err)
-	}
-	profiles, err := profile.NewCatalog(commands, models)
+	profiles, err := profile.NewCatalog(commands)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1202,7 +1035,7 @@ func newTestService(
 		t.Fatal(err)
 	}
 	service, err := NewService(ServiceOptions{
-		Store: store, Profiles: profiles, Models: generator,
+		Store: store, Profiles: profiles,
 	})
 	if err != nil {
 		t.Fatal(err)

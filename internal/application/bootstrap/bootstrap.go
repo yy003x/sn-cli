@@ -1,3 +1,4 @@
+// Package bootstrap 装配 Profile 目录和文件会话服务，供命令入口使用。
 package bootstrap
 
 import (
@@ -5,24 +6,19 @@ import (
 
 	"github.com/yy003x/sn-cli/internal/application/managedsession"
 	"github.com/yy003x/sn-cli/internal/infrastructure/layout"
-	"github.com/yy003x/sn-cli/internal/infrastructure/model"
 	"github.com/yy003x/sn-cli/internal/infrastructure/profile"
 )
 
 type ProfileServices struct {
 	Profiles *profile.Catalog
-	Models   model.Generator
 }
 
 func LoadProfileServices(paths layout.Paths, reservedProfileIDs ...string) (*ProfileServices, error) {
-	core, err := Load(paths, reservedProfileIDs...)
+	profiles, err := profile.Load(paths.ConfigDir, reservedProfileIDs...)
 	if err != nil {
 		return nil, err
 	}
-	return &ProfileServices{
-		Profiles: core.Profiles,
-		Models:   model.NewResilientModel(core.Models, model.DefaultRetryPolicy()),
-	}, nil
+	return &ProfileServices{Profiles: profiles}, nil
 }
 
 type SessionServices struct {
@@ -76,8 +72,7 @@ func loadSessionExecutionService(
 		return nil, fmt.Errorf("build Session store: %w", err)
 	}
 	sessions, err := managedsession.NewService(managedsession.ServiceOptions{
-		Store: sessionStore, Profiles: core.Profiles, Models: core.Models,
-		LogsDir: paths.LogsDir,
+		Store: sessionStore, Profiles: core.Profiles, LogsDir: paths.LogsDir,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("build Session service: %w", err)

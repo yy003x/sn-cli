@@ -34,9 +34,9 @@ printf '%s\n' \
   '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"done"}}' \
   '{"type":"turn.completed"}'
 `)
-	service := newTestService(t, &scriptedGenerator{}, map[string]command.Profile{
+	service := newTestService(t, map[string]command.Profile{
 		"batch": {Command: script},
-	}, nil)
+	})
 	var events []contract.Event
 	result, contractErr := service.RunWithEvents(context.Background(), RunRequest{
 		ProfileID: "batch", Input: "run it",
@@ -81,9 +81,9 @@ printf '%s\n' \
   '{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"hello"}]}}' \
   '{"type":"result","subtype":"success","is_error":false,"result":"hello"}'
 `)
-	service := newTestService(t, &scriptedGenerator{}, map[string]command.Profile{
+	service := newTestService(t, map[string]command.Profile{
 		"batch": {Command: script},
-	}, nil)
+	})
 	var events []contract.Event
 	result, contractErr := service.RunWithEvents(context.Background(), RunRequest{
 		ProfileID: "batch", Input: "run it",
@@ -131,9 +131,9 @@ func TestCommandSessionStreamsPiEvents(t *testing.T) {
 	  '{"type":"agent_end"}' \
 	  '{"type":"agent_settled","aborted":false}'
 `)
-	service := newTestService(t, &scriptedGenerator{}, map[string]command.Profile{
+	service := newTestService(t, map[string]command.Profile{
 		"batch": {Command: script},
-	}, nil)
+	})
 	var events []contract.Event
 	result, contractErr := service.RunWithEvents(context.Background(), RunRequest{
 		ProfileID: "batch", Input: "run it",
@@ -176,9 +176,9 @@ func TestCommandSessionStreamingDecodeFailureFailsRun(t *testing.T) {
 printf '%s\n' \
   '{"type":"item.completed","item":{"type":"agent_message","text":"partial"}}'
 `)
-	service := newTestService(t, &scriptedGenerator{}, map[string]command.Profile{
+	service := newTestService(t, map[string]command.Profile{
 		"batch": {Command: script},
-	}, nil)
+	})
 	result, contractErr := service.RunWithEvents(context.Background(), RunRequest{
 		ProfileID: "batch", Input: "run it",
 		InvocationBase: filepath.Dir(script),

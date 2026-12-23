@@ -16,7 +16,6 @@ type Paths struct {
 	SessionsDir string
 	LogsDir     string
 	StateDir    string
-	AuthFile    string
 }
 
 func Resolve() (Paths, error) {
@@ -51,14 +50,12 @@ func FromHome(home string) (Paths, error) {
 	if err != nil {
 		return Paths{}, fmt.Errorf("resolve sn-cli home %q: %w", home, err)
 	}
-	stateDir := filepath.Join(absolute, "state")
 	return Paths{
 		Home:        absolute,
 		ConfigDir:   filepath.Join(absolute, "configs"),
 		SessionsDir: filepath.Join(absolute, "sessions"),
 		LogsDir:     filepath.Join(absolute, "logs"),
-		StateDir:    stateDir,
-		AuthFile:    filepath.Join(stateDir, "auth.json"),
+		StateDir:    filepath.Join(absolute, "state"),
 	}, nil
 }
 

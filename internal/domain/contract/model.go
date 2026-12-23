@@ -1,4 +1,4 @@
-// Package contract 定义与 Provider 无关的稳定 Go/JSON 契约，供模型调用、会话和 CLI 输出共用。
+// Package contract 定义与 Provider 无关的稳定 Go/JSON 契约，供 CLI 执行事件、文件会话和 CLI 输出共用。
 package contract
 
 import (
@@ -15,31 +15,9 @@ const (
 	RoleTool      Role = "tool"
 )
 
-type FinishReason string
-
-const (
-	FinishStop          FinishReason = "stop"
-	FinishToolCall      FinishReason = "tool_call"
-	FinishLength        FinishReason = "length"
-	FinishContentFilter FinishReason = "content_filter"
-	FinishCancelled     FinishReason = "cancelled"
-)
-
 type EventType string
 
 const (
-	EventModelStarted           EventType = "model.started"
-	EventContentDelta           EventType = "content.delta"
-	EventReasoningDelta         EventType = "reasoning.delta"
-	EventToolCallStarted        EventType = "tool.call.started"
-	EventToolCallArgumentsDelta EventType = "tool.call.arguments.delta"
-	EventModelCompleted         EventType = "model.completed"
-	EventToolStarted            EventType = "tool.started"
-	EventToolCompleted          EventType = "tool.completed"
-	EventToolFailed             EventType = "tool.failed"
-	EventAgentPaused            EventType = "agent.paused"
-	EventAgentCompleted         EventType = "agent.completed"
-	EventCheckpointCommitted    EventType = "checkpoint.committed"
 	// EventExecutorMessageDelta 定义当前流程使用的固定值（无量纲），取值来源为本实现约定。
 	EventExecutorMessageDelta EventType = "executor.message.delta"
 	// EventExecutorMessage 定义当前流程使用的固定值（无量纲），取值来源为本实现约定。
@@ -50,36 +28,21 @@ const (
 	EventExecutorToolCompleted EventType = "executor.tool.completed"
 	// EventExecutorNative 定义当前流程使用的固定值（无量纲），取值来源为本实现约定。
 	EventExecutorNative EventType = "executor.event"
-	// EventRunCompleted 定义当前流程使用的固定值（无量纲），取值来源为本实现约定。
-	EventRunCompleted EventType = "run.completed"
-	// EventRunFailed 定义当前流程使用的固定值（无量纲），取值来源为本实现约定。
-	EventRunFailed EventType = "run.failed"
-	// EventRunCancelled 定义当前流程使用的固定值（无量纲），取值来源为本实现约定。
-	EventRunCancelled EventType = "run.cancelled"
-	// EventRunSettled 定义当前流程使用的固定值（无量纲），取值来源为本实现约定。
-	EventRunSettled EventType = "run.settled"
 )
 
-// ErrorCode 是整个契约共用、与 Provider 无关的错误分类。Provider driver 通过
-// infrastructure/provider/httpx 把 HTTP 状态码和传输/context 错误映射到这些值，规范映射写在 httpx 中。
+// ErrorCode 是整个契约共用、与 Provider 无关的错误分类。
 type ErrorCode string
 
 const (
 	ErrorInvalidRequest          ErrorCode = "invalid_request"
-	ErrorAuthenticationFailed    ErrorCode = "authentication_failed"
-	ErrorPermissionDenied        ErrorCode = "permission_denied"
-	ErrorRateLimited             ErrorCode = "rate_limited"
 	ErrorTimeout                 ErrorCode = "timeout"
 	ErrorProviderUnavailable     ErrorCode = "provider_unavailable"
-	ErrorProtocol                ErrorCode = "protocol_error"
 	ErrorInvalidProviderResponse ErrorCode = "invalid_provider_response"
 	ErrorContextOverflow         ErrorCode = "context_overflow"
-	ErrorToolFailed              ErrorCode = "tool_failed"
 	ErrorCancelled               ErrorCode = "cancelled"
 	ErrorConflict                ErrorCode = "conflict"
 	ErrorNotFound                ErrorCode = "not_found"
 	ErrorInternal                ErrorCode = "internal"
-	ErrorValidationFailed        ErrorCode = "validation_failed"
 )
 
 type ErrorPhase string
@@ -87,39 +50,12 @@ type ErrorPhase string
 const (
 	PhaseRequest   ErrorPhase = "request"
 	PhaseProfile   ErrorPhase = "profile"
-	PhaseProvider  ErrorPhase = "provider"
 	PhaseTransport ErrorPhase = "transport"
-	PhaseConsumer  ErrorPhase = "consumer"
 	PhaseRun       ErrorPhase = "run"
 )
 
-type UsageSource string
-
-const (
-	UsageSourceProvider  UsageSource = "provider"
-	UsageSourceEstimated UsageSource = "estimated"
-)
-
-type UsageCompleteness string
-
-const (
-	UsageComplete UsageCompleteness = "complete"
-	UsagePartial  UsageCompleteness = "partial"
-)
-
-type GenerateRequest struct {
-	ModelProfile string       `json:"model_profile"`
-	Input        ModelRequest `json:"input"`
-}
-
-type ModelRequest struct {
-	System   string          `json:"system,omitempty"`
-	Messages []Message       `json:"messages"`
-	Tools    []ToolSpec      `json:"tools,omitempty"`
-	Options  GenerateOptions `json:"options,omitempty"`
-	Trace    TraceContext    `json:"trace,omitempty"`
-}
-
+// Message 是文件会话 messages.jsonl 的消息记录。content_parts、tool_calls、tool_call_id
+// 与 is_error 只出现在迁移前的历史 API Turn 中；会话按严格 JSON 解码，字段必须保留才能读取历史。
 type Message struct {
 	Role         Role          `json:"role"`
 	Content      string        `json:"content,omitempty"`
@@ -129,14 +65,8 @@ type Message struct {
 	IsError      bool          `json:"is_error,omitempty"`
 }
 
-const (
-	ContentPartText     = "text"
-	ContentPartImageURL = "image_url"
-)
-
-// ContentPart is a Provider-neutral user-message part. Chat Completions wire
-// uses type/text and type/image_url; Anthropic maps image_url onto native
-// image source blocks. content and content_parts are mutually exclusive.
+// ContentPart is a Provider-neutral user-message part kept for historical
+// messages; content and content_parts are mutually exclusive.
 type ContentPart struct {
 	Type     string    `json:"type"`
 	Text     string    `json:"text,omitempty"`
@@ -144,7 +74,7 @@ type ContentPart struct {
 }
 
 // ImageURL is a vision image reference. URL is either an https/http locator
-// passed through to the Provider, or a data:image/<type>;base64,... value.
+// or a data:image/<type>;base64,... value.
 type ImageURL struct {
 	URL string `json:"url"`
 }
@@ -174,73 +104,17 @@ func (message Message) Clone() Message {
 	return clone
 }
 
-type ToolSpec struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	InputSchema json.RawMessage `json:"input_schema"`
-}
-
-// Effect 分级声明一个 tool 对运行环境的副作用边界。read_only 不改变外部
-// 状态；write_local 仅改变本地 workspace；write_external 可改变本地以外的
-// 状态（进程、网络、远端系统）。effect 是 Provider-neutral 的运行期元数据，
-// 不进入发给 Provider 的 ToolSpec，仅用于风险分级与确认门禁。
-type Effect string
-
-const (
-	EffectReadOnly      Effect = "read_only"
-	EffectWriteLocal    Effect = "write_local"
-	EffectWriteExternal Effect = "write_external"
-)
-
-// Risk 是 tool 的风险等级，配合 Effect 决定是否需要人工确认。high 风险的
-// 写副作用必须经过 UserConfirmation 才能执行。
-type Risk string
-
-const (
-	RiskLow  Risk = "low"
-	RiskHigh Risk = "high"
-)
-
 type ToolCall struct {
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`
 }
 
-type GenerateOptions struct {
-	MaxOutputTokens *int64    `json:"max_output_tokens,omitempty"`
-	Temperature     *float64  `json:"temperature,omitempty"`
-	TopP            *float64  `json:"top_p,omitempty"`
-	StopSequences   []string  `json:"stop_sequences,omitempty"`
-	Stream          *bool     `json:"stream,omitempty"`
-	ExtraBody       ExtraBody `json:"extra_body,omitempty"`
-}
-
-// HasSamplingOrExtraBody reports request fields other than stream. Agent runs
-// may override stream but still reject sampling and extra_body options.
-func (options GenerateOptions) HasSamplingOrExtraBody() bool {
-	return options.MaxOutputTokens != nil ||
-		options.Temperature != nil ||
-		options.TopP != nil ||
-		len(options.StopSequences) > 0 ||
-		len(options.ExtraBody) > 0
-}
-
-type TraceContext struct {
-	Labels map[string]string `json:"labels,omitempty"`
-}
-
 type Event struct {
-	Sequence   uint64           `json:"sequence"`
-	Time       *time.Time       `json:"time,omitempty"`
-	Type       EventType        `json:"type"`
-	Model      *ModelEvent      `json:"model,omitempty"`
-	Tool       *ToolEvent       `json:"tool,omitempty"`
-	Agent      *AgentEvent      `json:"agent,omitempty"`
-	Checkpoint *CheckpointEvent `json:"checkpoint,omitempty"`
-	Executor   *ExecutorEvent   `json:"executor,omitempty"`
-	Run        *RunEvent        `json:"run,omitempty"`
-	Error      *Error           `json:"error,omitempty"`
+	Sequence uint64         `json:"sequence"`
+	Time     *time.Time     `json:"time,omitempty"`
+	Type     EventType      `json:"type"`
+	Executor *ExecutorEvent `json:"executor,omitempty"`
 }
 
 // ExecutorEvent 是 CLI executor 流式 stdout 归一化事件的 payload：由
@@ -257,63 +131,8 @@ type ExecutorEvent struct {
 	Data       json.RawMessage `json:"data,omitempty"`
 }
 
-type ModelEvent struct {
-	Text       string       `json:"text,omitempty"`
-	ToolCallID string       `json:"tool_call_id,omitempty"`
-	ToolCall   *ToolCall    `json:"tool_call,omitempty"`
-	Result     *ModelResult `json:"result,omitempty"`
-}
-
-type ToolEvent struct {
-	CallID         string `json:"call_id"`
-	Name           string `json:"name,omitempty"`
-	IdempotencyKey string `json:"idempotency_key,omitempty"`
-	Content        string `json:"content,omitempty"`
-	IsError        bool   `json:"is_error,omitempty"`
-}
-
-type AgentEvent struct {
-	RunID      string `json:"run_id"`
-	State      string `json:"state"`
-	StopReason string `json:"stop_reason,omitempty"`
-	PauseID    string `json:"pause_id,omitempty"`
-}
-
-type CheckpointEvent struct {
-	RunID        string `json:"run_id"`
-	CheckpointID string `json:"checkpoint_id"`
-}
-
-type RunEvent struct {
-	RunID  string          `json:"run_id"`
-	State  string          `json:"state"`
-	Result json.RawMessage `json:"result,omitempty"`
-}
-
-type ModelResult struct {
-	Message      Message      `json:"message"`
-	FinishReason FinishReason `json:"finish_reason"`
-	Usage        Usage        `json:"usage,omitempty"`
-	Provider     ProviderInfo `json:"provider,omitempty"`
-}
-
-type Usage struct {
-	InputTokens      *int64            `json:"input_tokens,omitempty"`
-	OutputTokens     *int64            `json:"output_tokens,omitempty"`
-	ReasoningTokens  *int64            `json:"reasoning_tokens,omitempty"`
-	CacheReadTokens  *int64            `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens *int64            `json:"cache_write_tokens,omitempty"`
-	TotalTokens      *int64            `json:"total_tokens,omitempty"`
-	Source           UsageSource       `json:"source,omitempty"`
-	Completeness     UsageCompleteness `json:"completeness,omitempty"`
-}
-
-type ProviderInfo struct {
-	Name      string `json:"name,omitempty"`
-	Model     string `json:"model,omitempty"`
-	RequestID string `json:"request_id,omitempty"`
-}
-
+// Error 的 retry/http/provider 字段只由迁移前的 API Turn 写入；会话事实按严格 JSON
+// 解码，保留字段才能读取历史记录。
 type Error struct {
 	Code         ErrorCode  `json:"code"`
 	Phase        ErrorPhase `json:"phase"`

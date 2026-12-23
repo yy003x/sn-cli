@@ -9,7 +9,6 @@ import (
 
 	"github.com/yy003x/sn-cli/internal/infrastructure/command"
 	"github.com/yy003x/sn-cli/internal/infrastructure/launcher"
-	"github.com/yy003x/sn-cli/internal/infrastructure/model"
 	"github.com/yy003x/sn-cli/internal/infrastructure/profile"
 )
 
@@ -37,12 +36,6 @@ func showProfile(dir, id string, stdout io.Writer) error {
 			Type profile.Kind `json:"type"`
 			*command.Profile
 		}{entry.Kind, entry.Command}
-	}
-	if entry.Model != nil {
-		p = struct {
-			Type profile.Kind `json:"type"`
-			*model.Profile
-		}{entry.Kind, entry.Model}
 	}
 	// 展示声明，不解析环境变量，避免把已解析凭据打印到终端。
 	encoder := json.NewEncoder(stdout)

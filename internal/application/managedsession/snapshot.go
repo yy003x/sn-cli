@@ -12,43 +12,16 @@ import (
 
 	"github.com/yy003x/sn-cli/internal/domain/contract"
 	"github.com/yy003x/sn-cli/internal/infrastructure/command"
-	"github.com/yy003x/sn-cli/internal/infrastructure/model"
 	"github.com/yy003x/sn-cli/internal/infrastructure/profile"
 	"golang.org/x/sys/unix"
 )
 
 const maxBasePromptBytes = command.MaxTokenBytes
 
-func (service *Service) PrepareRunRequest(
-	request RunRequest,
-) (RunRequest, *contract.Error) {
-	entry, exists := service.profiles.Resolve(request.ProfileID)
-	if !exists {
-		return RunRequest{}, sessionError(
-			contract.ErrorInvalidRequest,
-			fmt.Sprintf("unknown profile %q", request.ProfileID),
-		)
-	}
-	if err := validateRunRequest(request, entry); err != nil {
-		return RunRequest{}, sessionError(
-			contract.ErrorInvalidRequest, err.Error(),
-		)
-	}
-	return service.prepareRunRequest(request, entry)
-}
-
 func (service *Service) prepareRunRequest(
 	request RunRequest,
 	entry profile.Entry,
 ) (RunRequest, *contract.Error) {
-	if entry.Kind != profile.KindCommand && entry.Kind != profile.KindModel {
-		return RunRequest{}, sessionError(contract.ErrorInvalidRequest, "managed sessions require a typed cli or api profile")
-	}
-	if entry.Kind == profile.KindModel && entry.Model != nil {
-		if err := entry.Model.ValidateManagedOptions(request.ModelOptions); err != nil {
-			return RunRequest{}, sessionError(contract.ErrorInvalidRequest, err.Error())
-		}
-	}
 	configDigest, err := profileConfigDigest(entry)
 	if err != nil {
 		return RunRequest{}, sessionError(
@@ -56,24 +29,6 @@ func (service *Service) prepareRunRequest(
 		)
 	}
 	request.preparedConfigDigest = configDigest
-	if entry.Kind == profile.KindModel {
-		if request.Snapshot != nil {
-			return RunRequest{}, sessionError(
-				contract.ErrorInvalidRequest,
-				"private CLI snapshot is invalid for an API Profile",
-			)
-		}
-		if request.Permissions != "" {
-			return RunRequest{}, sessionError(
-				contract.ErrorInvalidRequest,
-				"permissions are only supported for CLI Profiles",
-			)
-		}
-		request.preparedRequestDigest = computeRequestDigest(
-			request, configDigest, "",
-		)
-		return request, nil
-	}
 	if request.Snapshot != nil {
 		snapshot := request.Snapshot
 		if snapshot.SchemaVersion != SchemaVersion ||
@@ -317,18 +272,7 @@ func requestBasePromptDigest(request RunRequest) string {
 }
 
 func profileConfigDigest(entry profile.Entry) (string, error) {
-	value := any(entry.Command)
-	if entry.Kind == profile.KindModel {
-		endpoint, err := entry.Model.ResolvedEndpoint()
-		if err != nil {
-			return "", err
-		}
-		value = struct {
-			*model.Profile
-			ResolvedEndpoint string `json:"resolved_endpoint"`
-		}{entry.Model, endpoint}
-	}
-	data, err := json.Marshal(value)
+	data, err := json.Marshal(entry.Command)
 	if err != nil {
 		return "", err
 	}
@@ -340,20 +284,20 @@ func computeRequestDigest(
 	configDigest, basePromptDigest string,
 ) string {
 	value := struct {
-		ProfileID        string                   `json:"profile_id"`
-		Input            string                   `json:"input"`
-		Model            string                   `json:"model,omitempty"`
-		Effort           string                   `json:"effort,omitempty"`
-		CWD              string                   `json:"cwd,omitempty"`
-		Permissions      string                   `json:"permissions,omitempty"`
-		ModelOptions     contract.GenerateOptions `json:"model_options,omitempty"`
-		ConfigDigest     string                   `json:"config_digest"`
-		BasePromptDigest string                   `json:"base_prompt_digest,omitempty"`
+		ProfileID   string `json:"profile_id"`
+		Input       string `json:"input"`
+		Model       string `json:"model,omitempty"`
+		Effort      string `json:"effort,omitempty"`
+		CWD         string `json:"cwd,omitempty"`
+		Permissions string `json:"permissions,omitempty"`
+		// v3 的 CLI 摘要在此位置编码空对象，旧快照校验和 RunID 重试依赖相同的字节序列。
+		ModelOptions     struct{} `json:"model_options"`
+		ConfigDigest     string   `json:"config_digest"`
+		BasePromptDigest string   `json:"base_prompt_digest,omitempty"`
 	}{
 		ProfileID: request.ProfileID, Input: request.Input,
 		Model: request.Model, Effort: request.Effort, CWD: request.CWD,
-		Permissions:  request.Permissions,
-		ModelOptions: request.ModelOptions, ConfigDigest: configDigest,
+		Permissions: request.Permissions, ConfigDigest: configDigest,
 		BasePromptDigest: basePromptDigest,
 	}
 	data, _ := json.Marshal(value)

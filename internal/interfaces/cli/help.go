@@ -8,9 +8,7 @@ Usage:
   sn-cli profile <command>
   sn-cli doctor [--json] [id]
   sn-cli session <command>
-  sn-cli [--json] call <api-profile> [--raw] [options] [prompt]
-  sn-cli [--json] auth [login|status|logout] [openai-codex]
-  sn-cli [--json] session exec|call <profile> [options] [prompt]
+  sn-cli [--json] session exec <profile> [options] [prompt]
   sn-cli --json session list
   sn-cli --help
   sn-cli --version
@@ -31,6 +29,7 @@ Use sn-cli <command> --help for command-specific help.
 Launch options must precede the profile ID. All arguments after it pass through.
 Profiles: ${SN_CLI_HOME:-~/.sn}/configs/<id>.json
 Session mode uses one local worker per agent; model calls and tools stay in the agent.
+LLM API calls use sn-llm and OAuth uses sn-code auth (both built from sn-code).
 `
 
 const execUsage = `Usage: sn-cli exec [--dry-run [--show-args]] <id> [--] [tool arguments/prompt...]

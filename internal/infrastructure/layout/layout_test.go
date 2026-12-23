@@ -20,8 +20,7 @@ func TestResolveUsesSNCLIHome(t *testing.T) {
 	if paths.Home != home || paths.ConfigDir != filepath.Join(home, "configs") ||
 		paths.SessionsDir != filepath.Join(home, "sessions") ||
 		paths.LogsDir != filepath.Join(home, "logs") ||
-		paths.StateDir != filepath.Join(home, "state") ||
-		paths.AuthFile != filepath.Join(home, "state", "auth.json") {
+		paths.StateDir != filepath.Join(home, "state") {
 		t.Fatalf("unexpected paths: %#v", paths)
 	}
 }

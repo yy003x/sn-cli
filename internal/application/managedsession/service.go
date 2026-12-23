@@ -2,7 +2,6 @@ package managedsession
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,7 +13,6 @@ import (
 	"github.com/yy003x/sn-cli/internal/domain/identity"
 	"github.com/yy003x/sn-cli/internal/infrastructure/command"
 	"github.com/yy003x/sn-cli/internal/infrastructure/executionlog"
-	"github.com/yy003x/sn-cli/internal/infrastructure/model"
 	"github.com/yy003x/sn-cli/internal/infrastructure/profile"
 )
 
@@ -24,7 +22,6 @@ const MaxInputBytes = 1 << 20
 type Service struct {
 	store    *Store
 	profiles *profile.Catalog
-	models   model.Generator
 	now      func() time.Time
 	environ  []string
 	logsDir  string
@@ -33,7 +30,6 @@ type Service struct {
 type ServiceOptions struct {
 	Store    *Store
 	Profiles *profile.Catalog
-	Models   model.Generator
 	Now      func() time.Time
 	Environ  []string
 	LogsDir  string
@@ -46,9 +42,6 @@ func NewService(options ServiceOptions) (*Service, error) {
 	if options.Profiles == nil {
 		return nil, fmt.Errorf("profile catalog is required")
 	}
-	if options.Models == nil {
-		return nil, fmt.Errorf("model generator is required")
-	}
 	if options.Now == nil {
 		options.Now = time.Now
 	}
@@ -57,7 +50,7 @@ func NewService(options ServiceOptions) (*Service, error) {
 		environ = os.Environ()
 	}
 	service := &Service{
-		store: options.Store, profiles: options.Profiles, models: options.Models,
+		store: options.Store, profiles: options.Profiles,
 		now: options.Now, environ: append([]string(nil), environ...),
 		logsDir: options.LogsDir,
 	}
@@ -88,7 +81,7 @@ func (service *Service) RunWithEvents(
 	request RunRequest,
 	sink contract.EventSink,
 ) (RunResult, *contract.Error) {
-	if service == nil || service.profiles == nil || service.models == nil {
+	if service == nil || service.profiles == nil {
 		return RunResult{}, sessionError(
 			contract.ErrorInternal,
 			"Session execution service is unavailable",
@@ -123,10 +116,7 @@ func (service *Service) RunWithEvents(
 			return existing.result, contractErr
 		}
 		if found {
-			if entry.Kind == profile.KindModel {
-				return service.runModel(ctx, existing, request, entry)
-			}
-			return service.runCommand(ctx, existing, request, entry, sink)
+			return service.runCommand(ctx, existing, request, sink)
 		}
 	}
 	ids, err := service.newExecutionIDs(request.SessionID, request.RunID)
@@ -137,10 +127,7 @@ func (service *Service) RunWithEvents(
 	if contractErr != nil {
 		return started.result, contractErr
 	}
-	if entry.Kind == profile.KindModel {
-		return service.runModel(ctx, started, request, entry)
-	}
-	return service.runCommand(ctx, started, request, entry, sink)
+	return service.runCommand(ctx, started, request, sink)
 }
 
 type executionIDs struct {
@@ -416,11 +403,6 @@ func (service *Service) begin(
 		if beginError != nil {
 			return service.failStarted(&sessionValue, &turn, beginError, now)
 		}
-		if built.summary != nil {
-			if err := service.store.appendSummary(ids.session, *built.summary); err != nil {
-				return err
-			}
-		}
 		if err := service.store.writeManifest(built.manifest); err != nil {
 			return err
 		}
@@ -526,68 +508,13 @@ func (service *Service) failStarted(
 	return service.store.writeSession(*sessionValue)
 }
 
-func (service *Service) runModel(
-	ctx context.Context,
-	started startedExecution,
-	request RunRequest,
-	entry profile.Entry,
-) (RunResult, *contract.Error) {
-	if err := service.markExecutionRunning(started.ids); err != nil {
-		contractErr := sessionError(contract.ErrorInternal, err.Error())
-		return service.finishFailureResult(started.ids, contractErr)
-	}
-	generateRequest := contract.GenerateRequest{
-		ModelProfile: entry.ID,
-		Input: contract.ModelRequest{
-			Messages: started.projection.modelMessages,
-			Options:  request.ModelOptions,
-			Trace: contract.TraceContext{Labels: boundedLabels(map[string]string{
-				"session_id":   started.ids.session,
-				"turn_id":      started.ids.turn,
-				"run_id":       started.ids.run,
-				"execution_id": started.ids.execution,
-				"task_id":      request.TaskID,
-			})},
-		},
-	}
-	modelContext := model.WithAttemptOrigin(ctx, model.AttemptOrigin{
-		Namespace: model.AttemptNamespaceSession,
-		Source:    "session " + started.ids.session,
-	})
-	modelResult, contractErr := service.models.GenerateStream(
-		modelContext, generateRequest,
-		func(event contract.Event) error {
-			return service.recordModelEvent(started.ids, event)
-		},
-	)
-	if contractErr != nil {
-		return service.finishFailureResult(started.ids, contractErr)
-	}
-	return service.finishModel(started.ids, modelResult)
-}
-
-func (service *Service) markExecutionRunning(ids executionIDs) error {
-	return service.store.withLock(ids.session, func() error {
-		execution, err := service.store.loadExecution(
-			ids.session, ids.execution,
-		)
-		if err != nil {
-			return err
-		}
-		execution.State = ExecutionRunning
-		execution.UpdatedAt = service.now().UTC()
-		return service.store.writeExecution(execution)
-	})
-}
-
 // runCommand 根据 started 中的执行事实运行 request 对应的 CLI Profile，
 // 并通过 sink 推送事件。返回 RunResult 与运行时错误；错误同时驱动 Session
-// 终态收尾，未使用的 Profile 参数由既有调用契约保留。
+// 终态收尾。
 func (service *Service) runCommand(
 	ctx context.Context,
 	started startedExecution,
 	request RunRequest,
-	_ profile.Entry,
 	sink contract.EventSink,
 ) (RunResult, *contract.Error) {
 	if request.Snapshot == nil {
@@ -686,109 +613,6 @@ func joinPromptFragments(values ...string) string {
 		}
 	}
 	return strings.Join(fragments, "\n")
-}
-
-func (service *Service) recordModelEvent(ids executionIDs, event contract.Event) error {
-	detail, err := json.Marshal(event)
-	if err != nil {
-		return err
-	}
-	return service.store.withLock(ids.session, func() error {
-		value, err := service.store.loadSession(ids.session)
-		if err != nil {
-			return err
-		}
-		now := service.now().UTC()
-		if err := service.store.appendEvent(&value, EventRecord{
-			Time: now, Type: string(event.Type), TurnID: ids.turn,
-			RunID: ids.run, ExecutionID: ids.execution, Detail: detail,
-		}); err != nil {
-			return err
-		}
-		value.UpdatedAt = now
-		return service.store.writeSession(value)
-	})
-}
-
-func (service *Service) finishModel(
-	ids executionIDs,
-	modelResult contract.ModelResult,
-) (RunResult, *contract.Error) {
-	return service.finishModelResult(ids, modelResult, true)
-}
-
-func (service *Service) finishModelResult(
-	ids executionIDs,
-	modelResult contract.ModelResult,
-	appendAssistant bool,
-) (RunResult, *contract.Error) {
-	result := RunResult{
-		SessionID: ids.session, TurnID: ids.turn, RunID: ids.run,
-		ExecutionID: ids.execution, State: TurnCompleted,
-		CaptureQuality: CaptureStructured, Message: &modelResult.Message,
-	}
-	err := service.store.withLock(ids.session, func() error {
-		now := service.now().UTC()
-		sessionValue, turn, err := service.loadActive(ids)
-		if err != nil {
-			return err
-		}
-		if appendAssistant {
-			if err := service.store.appendMessage(&sessionValue, MessageRecord{
-				Time: now, TurnID: ids.turn, RunID: ids.run,
-				ExecutionID: ids.execution, ProfileID: turn.ProfileID,
-				Message: modelResult.Message,
-			}); err != nil {
-				return err
-			}
-		}
-		if modelResult.FinishReason == contract.FinishToolCall {
-			turn.State = TurnRequiresAction
-			turn.PendingToolCalls = append(
-				[]contract.ToolCall(nil), modelResult.Message.ToolCalls...,
-			)
-			sessionValue.State = SessionBlocked
-			result.State = TurnRequiresAction
-			result.PendingActions = append(
-				[]contract.ToolCall(nil), modelResult.Message.ToolCalls...,
-			)
-		} else {
-			turn.State = TurnCompleted
-			sessionValue.State = SessionIdle
-		}
-		turn.CaptureQuality = CaptureStructured
-		turn.UpdatedAt = now
-		sessionValue.ActiveTurnID = ""
-		sessionValue.UpdatedAt = now
-		execution, err := service.store.loadExecution(
-			ids.session, ids.execution,
-		)
-		if err != nil {
-			return err
-		}
-		execution.State = ExecutionSettled
-		execution.Outcome = OutcomeCompleted
-		execution.Error = nil
-		execution.UpdatedAt = now
-		if err := service.store.appendEvent(&sessionValue, EventRecord{
-			Time: now, Type: "turn.settled", TurnID: ids.turn,
-			RunID: ids.run, ExecutionID: ids.execution, State: string(turn.State),
-		}); err != nil {
-			return err
-		}
-		if err := service.store.writeExecution(execution); err != nil {
-			return err
-		}
-		if err := service.store.writeTurn(turn); err != nil {
-			return err
-		}
-		return service.store.writeSession(sessionValue)
-	})
-	if err != nil {
-		recovered := service.recoverFinalizationFailure(ids, err)
-		return recovered.result, recovered.contractErr
-	}
-	return result, nil
 }
 
 type finalizationRecovery struct {
@@ -1172,75 +996,18 @@ func validateRunRequest(request RunRequest, entry profile.Entry) error {
 	default:
 		return fmt.Errorf("unsupported retention %q", request.Retention)
 	}
-	hasModelOptions := request.ModelOptions.MaxOutputTokens != nil ||
-		request.ModelOptions.Temperature != nil ||
-		request.ModelOptions.TopP != nil ||
-		len(request.ModelOptions.StopSequences) > 0 || len(request.ModelOptions.ExtraBody) > 0
-	if err := request.ModelOptions.ExtraBody.Validate(); err != nil {
-		return fmt.Errorf("model_options.%w", err)
-	}
-	if request.ModelOptions.MaxOutputTokens != nil &&
-		*request.ModelOptions.MaxOutputTokens <= 0 {
-		return fmt.Errorf("model_options.max_output_tokens must be positive")
-	}
-	if request.ModelOptions.Temperature != nil {
-		if err := contract.ValidateTemperature(
-			*request.ModelOptions.Temperature,
-		); err != nil {
-			return fmt.Errorf("model_options.temperature: %w", err)
-		}
-	}
-	if request.ModelOptions.TopP != nil {
-		if err := contract.ValidateTopP(*request.ModelOptions.TopP); err != nil {
-			return fmt.Errorf("model_options.top_p: %w", err)
-		}
-	}
-	if err := contract.ValidateStopSequences(
-		request.ModelOptions.StopSequences,
-	); err != nil {
-		return fmt.Errorf("model_options.stop_sequences: %w", err)
-	}
-	if entry.Kind == profile.KindModel && entry.Model != nil {
-		_, _, inputBudget, _ := entry.Model.EffectiveContextBudgetForRequest(
-			request.ModelOptions.MaxOutputTokens,
-		)
-		if inputBudget < 2 {
-			return fmt.Errorf(
-				"model context policy leaves fewer than 2 input tokens",
-			)
-		}
-	}
-	if entry.Kind == profile.KindCommand {
-		if hasModelOptions {
-			return fmt.Errorf(
-				"API model options are invalid for CLI profile %q", entry.ID,
-			)
-		}
-		if request.Effort != "" {
-			if _, err := command.ParseEffort(request.Effort); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if request.Model != "" || request.Effort != "" || request.CWD != "" ||
-		request.Snapshot != nil {
+	if entry.Kind != profile.KindCommand {
 		return fmt.Errorf(
-			"model, effort, cwd, and CLI snapshot are invalid for API profile %q",
-			entry.ID,
+			"managed sessions require a typed cli profile; %q is %s",
+			entry.ID, entry.Kind,
 		)
+	}
+	if request.Effort != "" {
+		if _, err := command.ParseEffort(request.Effort); err != nil {
+			return err
+		}
 	}
 	return nil
-}
-
-func boundedLabels(values map[string]string) map[string]string {
-	result := make(map[string]string, len(values))
-	for key, value := range values {
-		if value != "" {
-			result[key] = value
-		}
-	}
-	return result
 }
 
 func sessionError(

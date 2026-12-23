@@ -1,12 +1,13 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
-	"github.com/yy003x/sn-cli/internal/infrastructure/buildinfo"
 	"io"
 	"os"
 
 	"github.com/yy003x/sn-cli/internal/domain/profileid"
+	"github.com/yy003x/sn-cli/internal/infrastructure/buildinfo"
 	"github.com/yy003x/sn-cli/internal/infrastructure/command"
 	"github.com/yy003x/sn-cli/internal/infrastructure/layout"
 	"github.com/yy003x/sn-cli/internal/infrastructure/profile"
@@ -60,11 +61,17 @@ func Dispatch(args []string, stdout, stderr io.Writer) (bool, int) {
 			err = machineDoctor(paths.ConfigDir, rest, output)
 		}
 		return true, output.fail(err)
-	}
-	if (ns == "call" || ns == "auth") && len(rest) == 1 && rest[0] == "--help" {
-		return true, output.fail(printLocalHelp(ns, output))
-	}
-	switch ns {
+	// 已迁移的命令仍占用保留名称，只给出指引，不转发或操作旧凭据。
+	case "call":
+		return true, output.fail(cliValidationf(
+			`sn-cli call was removed: LLM API calls moved to sn-code; use "sn-llm"`,
+		))
+	case "auth":
+		return true, output.fail(cliValidationf(
+			`sn-cli auth was removed. Use "sn-code auth" for OAuth. ` +
+				"Logging out of sn-code leaves old sn-cli credentials on disk. " +
+				"To clear them, manually delete $SN_CLI_HOME/state/auth.json (default ~/.sn/state/auth.json).",
+		))
 	case "session":
 		if len(rest) == 0 {
 			return false, 0
@@ -78,7 +85,6 @@ func Dispatch(args []string, stdout, stderr io.Writer) (bool, int) {
 		default:
 			return false, 0
 		}
-	case "call", "auth":
 	case "profile":
 		if !machine {
 			return false, 0
@@ -99,8 +105,9 @@ func Dispatch(args []string, stdout, stderr io.Writer) (bool, int) {
 			return false, 0
 		}
 		entry, err := profile.ReadEntry(paths.ConfigDir, id)
-		if machine && err != nil {
-			return true, newCLIOutput(true, stdout, stderr).fail(cliValidation(err))
+		// 旧 API Profile 不能交给 launcher 路径，否则只会得到 unknown field 而丢失迁移指引。
+		if err != nil && (machine || errors.Is(err, profile.ErrAPIProfileMoved)) {
+			return true, output.fail(cliValidation(err))
 		}
 		if err != nil || entry.Kind == profile.KindLauncher {
 			return false, 0
@@ -111,16 +118,12 @@ func Dispatch(args []string, stdout, stderr io.Writer) (bool, int) {
 		switch ns {
 		case "session":
 			err = runSessionNamespace(paths, rest, output)
-		case "auth":
-			err = runAuthNamespace(paths, rest, output)
-		case "call":
-			err = runProfileExecutionNamespace(paths, rest, profile.KindModel, "", "call", output)
 		case "profile":
 			err = runProfileNamespace(paths, rest, output)
 		case "exec":
-			err = runProfileExecutionNamespace(paths, rest, profile.KindCommand, command.ModeExec, "exec", output)
+			err = runProfileExecutionNamespace(paths, rest, command.ModeExec, "exec")
 		default:
-			err = runProfileExecutionNamespace(paths, args, profile.KindCommand, command.ModeInteractive, "direct", output)
+			err = runProfileExecutionNamespace(paths, args, command.ModeInteractive, "direct")
 		}
 	}
 	return true, output.fail(err)
