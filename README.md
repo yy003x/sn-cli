@@ -2,6 +2,8 @@
 
 本地 AI 工具启动器和模型调用 CLI。编程助手由独立仓库 `sn-code` 维护，sn-cli 只把它当作配置中的外部可执行文件。通用进程配置支持 argv 透传及 Pi/Codex 多轮控制；带 `type=cli|api` 的配置提供命令适配、单次模型请求和文件会话。配置统一位于 `~/.sn/configs`。
 
+仓库同时打包独立的 `commit` 命令（`bin/commit`）：由 Codex 只读分析当前 Git 变化并按功能分批提交。它直接调用 `codex`，运行时不依赖 sn-cli，用法与边界见 [commit 使用说明](docs/commit.md)。
+
 ## 构建与使用
 
 macOS/Linux，Go >= 1.25：
@@ -17,7 +19,7 @@ SN_CLI_HOME="$PWD" ./build/sn-cli exec sn-code -- "解释当前项目"
 仓内 configs 是可用示例，目标 AI 工具须独立安装。默认配置位置为 `~/.sn/configs/<id>.json`，可用 SN_CLI_HOME 指定。
 
 ```sh
-make install                     # 安装到 ~/.local/bin/sn-cli
+make install                     # 安装 ~/.local/bin/sn-cli 与 ~/.local/bin/commit
 # make install PREFIX=/some/prefix
 mkdir -p ~/.sn/configs
 cp -n configs/*.json ~/.sn/configs/
@@ -138,9 +140,9 @@ sn-cli 在 SN_CLI_HOME（默认 `~/.sn`）下只使用 `configs`、`sessions`、
 
 验证：`make check`；默认测试不调用 Provider。真实 Pi/Codex 初始化、Pi 扩展问答及显式模型测试入口见 [session 验证](docs/session.md#验证)。
 
-安装器使用同目录临时文件原子替换，只更新可验证为本产品的 Go 二进制；拒绝覆盖其他命令和软链接，保留全部用户配置。`make build && sh scripts/check-install.sh` 在临时目录验证首次安装、更新和冲突保护。
+安装器使用同目录临时文件原子替换，只更新可验证为本产品的 Go 二进制和带 sn-cli 标记的 `commit` 脚本；拒绝覆盖其他命令和软链接，任一目标冲突时两个命令都不安装，保留全部用户配置。`make build && sh scripts/check-install.sh` 在临时目录验证首次安装、更新和冲突保护。
 
-`make release VERSION=0.2.0` 生成 macOS/Linux × arm64/amd64 归档及 SHA-256 `checksums.txt`，输出到 `release/0.2.0/`。`VERSION=0.2.0 sh scripts/check-release.sh` 检查归档和本机可执行文件。下载归档先验证校验和，再安装其中的二进制。推送 `v*` 标签后工作流创建 GitHub draft release；本地构建不会提交、推送或发布。交叉构建不等于各平台真实执行验收。
+`make release VERSION=0.2.0` 生成 macOS/Linux × arm64/amd64 归档（含 `sn-cli`、`commit` 和 README）及 SHA-256 `checksums.txt`，输出到 `release/0.2.0/`。`VERSION=0.2.0 sh scripts/check-release.sh` 检查归档和本机可执行文件。下载归档先验证校验和，再安装其中的二进制。推送 `v*` 标签后工作流创建 GitHub draft release；本地构建不会提交、推送或发布。交叉构建不等于各平台真实执行验收。
 
 可选的双产品集成验证（仅依赖构建后的命令，不读取 sn-code 源码）：
 

@@ -1,4 +1,6 @@
 /build/
 /release/
+# 全局 ignore 常含 bin/；本仓 bin/ 存放随包安装的脚本，必须纳入版本控制。
+!/bin/
 *.log
 .DS_Store

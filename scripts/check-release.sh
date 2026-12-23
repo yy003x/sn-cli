@@ -16,4 +16,5 @@ name="sn-cli-$version-$os-$arch"
 tar -xzf "$out/$name.tar.gz" -C "$test_root"
 HOME="$test_root" "$test_root/$name/sn-cli" --version | grep -F "$version"
 HOME="$test_root" "$test_root/$name/sn-cli" --help >/dev/null
+HOME="$test_root" "$test_root/$name/commit" --help >/dev/null
 printf '%s\n' 'Release checksums, four targets and native executable passed'

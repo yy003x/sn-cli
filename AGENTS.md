@@ -5,6 +5,7 @@
 通过私有 Unix socket 控制 Pi RPC 或 Codex App Server，保存生命周期和原生会话映射。
 带 type 的 CLI/API Profile、模型单次调用、OAuth 和文件型 managed Session 由本仓维护；原生进程控制记录单独保存。
 sn-code 与 codex、claude、pi 一样，只是配置中的外部可执行文件，无源码依赖。
+bin/commit 是随 make install 安装的独立 Bash 提交命令，直接调用 codex，不经过 sn-cli 二进制或 profile。
 用户配置位于 SN_CLI_HOME/configs，默认 ~/.sn/configs。
 本仓在 SN_CLI_HOME 下只使用 configs、sessions、protocol-sessions、logs、state，不读写其他目录。
 Go 标准库优先，普通 argv 不经 shell 展开，环境变量引用在启动时解析。
