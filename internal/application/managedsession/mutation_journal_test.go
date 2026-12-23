@@ -22,6 +22,11 @@ const (
 	mutationTestExecutionID = "execution_dddddddddddddddddddddddddddddddd"
 )
 
+// mutationOwnerPath 定位会话根下的 owner 文件；产品代码只经根目录句柄访问它，路径拼接仅供测试断言。
+func (store *Store) mutationOwnerPath(sessionID string) string {
+	return filepath.Join(store.sessionDir(sessionID), mutationOwnerFileName)
+}
+
 func TestSessionMutationRollsBackCallbackError(t *testing.T) {
 	root := t.TempDir()
 	store := newMutationTestStore(t, root)
@@ -896,8 +901,8 @@ func seedMutationTestSession(
 			SessionID:     mutationTestSessionID,
 			RunID:         mutationTestRunID,
 			ExecutionID:   mutationTestExecutionID,
-			ProfileID:     "api",
-			ProfileKind:   profile.KindModel,
+			ProfileID:     "batch",
+			ProfileKind:   profile.KindCommand,
 			State:         TurnRunning,
 			RequestDigest: "sha256:request",
 			ConfigDigest:  "sha256:config",
@@ -912,8 +917,8 @@ func seedMutationTestSession(
 			SessionID:     mutationTestSessionID,
 			TurnID:        mutationTestTurnID,
 			RunID:         mutationTestRunID,
-			ProfileID:     "api",
-			ProfileKind:   profile.KindModel,
+			ProfileID:     "batch",
+			ProfileKind:   profile.KindCommand,
 			State:         ExecutionRunning,
 			RequestDigest: "sha256:request",
 			ConfigDigest:  "sha256:config",

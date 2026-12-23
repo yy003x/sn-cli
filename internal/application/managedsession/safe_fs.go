@@ -846,19 +846,6 @@ func (directory *safeDirectory) atomicBytes(
 	return err
 }
 
-func (directory *safeDirectory) atomicJSON(
-	relativePath string,
-	value any,
-	mode os.FileMode,
-) error {
-	data, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	return directory.atomicBytes(relativePath, data, mode, nil)
-}
-
 func (directory *safeDirectory) openRegularForLock(
 	name string,
 ) (*os.File, error) {

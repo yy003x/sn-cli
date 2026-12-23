@@ -681,10 +681,6 @@ func validateMutationNonce(value string) error {
 	return nil
 }
 
-func (store *Store) mutationOwnerPath(sessionID string) string {
-	return filepath.Join(store.sessionDir(sessionID), mutationOwnerFileName)
-}
-
 func mutationOwnerFor(
 	journal sessionMutationJournal,
 ) sessionMutationOwner {
@@ -753,23 +749,6 @@ func (store *Store) createMutationOwner(
 	store.hitMutationFailpoint("after_mutation_root_create", "")
 	store.hitMutationFailpoint("after_mutation_owner_write", "")
 	return nil
-}
-
-func (store *Store) readMutationOwner(
-	sessionID string,
-) (sessionMutationOwner, error) {
-	var owner sessionMutationOwner
-	root, err := store.openSessionRoot(sessionID)
-	if err != nil {
-		return sessionMutationOwner{}, err
-	}
-	defer root.close()
-	if err := root.readStrictJSON(
-		mutationOwnerFileName, maxMutationOwnerBytes, &owner,
-	); err != nil {
-		return sessionMutationOwner{}, err
-	}
-	return owner, nil
 }
 
 func validateMutationOwner(

@@ -160,40 +160,6 @@ func (store *Store) completeTrashMove(sessionID string) error {
 	return store.removeTrashMoveJournal(journal)
 }
 
-func (store *Store) completeAllTrashMoves() error {
-	directory, err := store.openPinnedDirectory(store.moveDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	entries, err := directory.entries()
-	closeErr := directory.close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	for _, entry := range entries {
-		if entry.isRegular() && isOwnedAtomicTempName(entry.name) {
-			continue
-		}
-		if !entry.isRegular() || filepath.Ext(entry.name) != ".json" {
-			return fmt.Errorf(
-				"Session trash move journal contains unsupported entry %q",
-				entry.name,
-			)
-		}
-		sessionID := strings.TrimSuffix(entry.name, ".json")
-		if err := store.completeTrashMove(sessionID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func validateTrashMoveJournal(journal sessionTrashMoveJournal) error {
 	if journal.Version != sessionTrashMoveVersion {
 		return fmt.Errorf(
