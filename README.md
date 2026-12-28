@@ -165,8 +165,10 @@ sn-cli 在 SN_CLI_HOME（默认 `~/.sn`）下只使用 `configs`、`sessions`、
 
 `VERSION=0.2.0 sh scripts/check-release.sh` 检查归档并在临时目录验证本机平台的安装。推送 `v*` 标签后工作流创建 GitHub draft release。本地构建不会提交、推送或发布。交叉构建不等于各平台真实执行验收。
 
-可选的双产品集成验证（仅依赖构建后的命令，不读取 sn-code 源码）：
+可选的集成脚本使用 uv 托管的 Python，首次使用或依赖更新后运行 `scripts/install-python`。缺少 uv 时脚本会安装到 `~/.local/bin`，再按 `.python-version` 和 `uv.lock` 准备本仓库的 `.venv`。Go 构建和日常启动无需 Python。
+
+双产品集成验证只调用构建后的命令，不读取 sn-code 源码。
 
 ```sh
-python3 scripts/check-sn-code.py ./build/sn-cli /path/to/sn-code/bin/sn-code
+.venv/bin/python scripts/check-sn-code.py ./build/sn-cli /path/to/sn-code/bin/sn-code
 ```

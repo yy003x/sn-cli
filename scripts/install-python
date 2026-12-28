@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+CDPATH='' cd -- "$(dirname -- "$0")/.."
+
+# 新机器可能没有 Python，首次安装只依赖系统的 shell 和 curl。
+uv="$(command -v uv || true)"
+if [[ -z "$uv" ]]; then
+    uv="$HOME/.local/bin/uv"
+    if [[ ! -x "$uv" ]]; then
+        installer="$(mktemp)"
+        trap 'rm -f "$installer"' EXIT
+        curl --proto '=https' --proto-redir '=https' -fsSL https://astral.sh/uv/install.sh -o "$installer"
+        UV_NO_MODIFY_PATH=1 UV_INSTALL_DIR="$HOME/.local/bin" sh "$installer"
+    fi
+fi
+
+version="$(<.python-version)"
+"$uv" python install --no-bin "$version"
+# 即使调用方激活了其他环境，也只同步本项目的依赖。
+unset VIRTUAL_ENV
+UV_PROJECT_ENVIRONMENT="$PWD/.venv" "$uv" sync --locked --managed-python --python "$version"
+.venv/bin/python -I -c 'import sys; print(f"Python {sys.version.split()[0]}，{sys.executable}")'

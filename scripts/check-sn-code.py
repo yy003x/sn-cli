@@ -8,7 +8,7 @@ import tempfile
 
 def main():
     if len(sys.argv) != 3:
-        raise SystemExit("usage: python3 scripts/check-sn-code.py /path/to/sn-cli /path/to/sn-code")
+        raise SystemExit("usage: .venv/bin/python scripts/check-sn-code.py /path/to/sn-cli /path/to/sn-code")
     launcher, agent = (str(Path(arg).resolve()) for arg in sys.argv[1:])
     with tempfile.TemporaryDirectory(prefix="sn-cli-sn-code-") as directory:
         root = Path(directory)

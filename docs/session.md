@@ -129,9 +129,10 @@ SN_CLI_SESSION_INTEGRATION=1 SN_CLI_TEST_RACE=1 \
   go test -race ./cmd/sn-cli -run TestSessionReal -count=1
 
 make build
+scripts/install-python
 # 明确调用模型，使用原生已有认证；控制记录和项目文件使用临时目录
-python3 scripts/check-session-live.py ./build/sn-cli --live
-python3 scripts/check-session-live.py ./build/sn-cli --live --codex-approval-only
+.venv/bin/python scripts/check-session-live.py ./build/sn-cli --live
+.venv/bin/python scripts/check-session-live.py ./build/sn-cli --live --codex-approval-only
 ```
 
 live 测试验证真实多轮上下文、原生恢复、拒绝并发、中断与进程退出；审批用例在临时项目目录批准一次明确的文件写入并读取结果。测试输出 receipt 路径；Codex/Pi 原生历史仍遵循各自配置。本期真实验证包含 Pi 扩展 input/取消及 Codex 命令审批；其他审批/elicitation 变体有协议识别测试，尚未逐项通过真实工具触发。
