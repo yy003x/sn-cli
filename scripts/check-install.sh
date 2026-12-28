@@ -52,16 +52,16 @@ test -z "$(find "$HOME/.sn" -name '.sn-cli-install.*')"
 mkdir "$HOME/.sn/state/.sn-cli-install.interrupted"
 "$cli" --json profile list >/dev/null
 
-# 自定义 cx 不应触发默认 Codex 目录的创建。
+# 保留自定义 cx 和非默认配置，且不为自定义 cx 创建默认 Codex 目录。
 custom="$test_root/custom home"
 mkdir -p "$custom/configs" "$test_root/custom-user"
 cp "$root/configs/cx-lite.json" "$custom/configs/cx.json"
-cp "$root/configs/pi.json" "$custom/configs/pi.json"
+cp "$root/configs/sn-code.json" "$custom/configs/sn-code.json"
 HOME="$test_root/custom-user" SN_CLI_HOME="$custom" PREFIX="$test_root/prefix" sh "$root/scripts/install.sh"
 test ! -e "$test_root/custom-user/.codex-aip"
 cmp "$root/configs/cc.json" "$custom/configs/cc.json"
 cmp "$root/configs/cx-lite.json" "$custom/configs/cx.json"
-cmp "$root/configs/pi.json" "$custom/configs/pi.json"
+cmp "$root/configs/sn-code.json" "$custom/configs/sn-code.json"
 
 # 先按运行时规则清理路径段，再检查最终 home。父目录别名不能改变 .. 的含义。
 mkdir -p "$test_root/physical/home"

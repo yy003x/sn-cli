@@ -2,7 +2,7 @@
 
 本地 AI 工具启动器。编程助手由独立仓库 `sn-code` 维护，sn-cli 只把它当作配置中的外部可执行文件。通用进程配置支持 argv 透传及 Pi/Codex 多轮控制；带 `type=cli` 的配置提供命令适配和文件会话。配置统一位于 `~/.sn/configs`。
 
-LLM API 调用、OAuth 认证和多轮 API 会话由 sn-code 仓库负责：单次调用用随 sn-code 一起安装的 `sn-llm`（仓内示例 `configs/sn-llm.json` 可经 `sn-cli exec sn-llm` 转交），认证用 `sn-code auth`，模型配置在 sn-code 的 `models.json`。
+LLM API 调用、OAuth 认证和多轮 API 会话由 sn-code 仓库负责。单次调用直接使用随 sn-code 安装的 `sn-llm`，认证用 `sn-code auth`，模型配置在 sn-code 的 `models.json`。
 
 如果曾用 `sn-cli auth login` 登录，退出 sn-code 后旧凭据仍会保留在本机。要清理旧凭据，请手动删除 `$SN_CLI_HOME/state/auth.json`（默认 `~/.sn/state/auth.json`）。
 
@@ -36,16 +36,16 @@ sn-cli profile check
 | [`sn-cli cc`](configs/cc.json) | Claude Code（`claude`） | `CLAUDE_CONFIG_DIR=~/.claude-aip` |
 | [`sn-cli cx`](configs/cx.json) | Codex（`codex`） | `CODEX_HOME=~/.codex-aip` |
 
-其他配置可按需从源码仓库复制。例如，安装 `sn-code` 和 `claude` 示例后可执行以下命令。
+在源码仓库根目录可以按需复制 `sn-code` 配置。下面的 Claude Code 示例使用安装器提供的 `cc`。
 
 ```sh
-cp -n configs/sn-code.json configs/claude.json "${SN_CLI_HOME:-$HOME/.sn}/configs/"
+cp -n configs/sn-code.json "${SN_CLI_HOME:-$HOME/.sn}/configs/"
 sn-cli doctor sn-code
 sn-cli doctor --json sn-code
 sn-cli exec --dry-run sn-code -- "解释当前项目"
 sn-cli sn-code
 sn-cli exec sn-code -- "解释当前项目"
-git diff | sn-cli exec claude -- "审核这些修改"
+git diff | sn-cli exec cc --prompt "审核这些修改"
 ```
 
 ## 命令结构
@@ -87,22 +87,25 @@ sn-cli doctor --help
 
 `profile` 管配置，`--dry-run` 预演直接启动，`doctor` 检查本机启动条件，`session` 管原生会话与进程生命周期。`session open` 的参数仍然是 profile ID，可以配置多个 Pi/Codex 环境。
 
+## 按需添加通用配置
+
+源码的 `configs/` 和安装包均不包含以下文件。按需将对应的 JSON 保存到 `${SN_CLI_HOME:-$HOME/.sn}/configs/` 下。已有同名通用配置时，只补齐所需字段。
+
+| 用途 | 文件名 | JSON 内容 |
+|---|---|---|
+| `sn-cli exec claude` 透传 Claude 原生参数 | `claude.json` | `{"command":"claude","execArgs":["--print"]}` |
+| `sn-cli exec sn-llm` 转交外部命令 | `sn-llm.json` | `{"command":"sn-llm","execArgs":[]}` |
+| Codex 原生会话 | `codex.json` | `{"command":"codex","execArgs":["exec"],"session":{"adapter":"codex","args":[]}}` |
+| Pi 原生会话 | `pi.json` | `{"command":"pi","execArgs":["--print"],"session":{"adapter":"pi","args":[]}}` |
+
 ## 会话控制
 
-仓内 `pi`、`codex` 示例已启用 session。已有个人配置需要增加 `session` 字段，安装器不会覆盖配置：
+`session open` 需要带 `session` 的[通用配置](#按需添加通用配置)。下例使用 `codex.json`。默认的 `cx` 是命令配置，不能用于原生会话。
 
-```json
-{
-  "command": "codex",
-  "execArgs": ["exec"],
-  "session": {"adapter": "codex", "args": []}
-}
-```
-
-Pi 对应 `"command":"pi"`、`"execArgs":["--print"]`、`"adapter":"pi"`。
-`session.args` 是独立参数列表，不拼接普通启动的 `args`、`interactiveArgs` 或 `execArgs`；仍继承 profile 的 command、env、cwd。协议模式参数由 adapter 添加。
+`session.args` 是独立参数列表，不拼接普通启动的 `args`、`interactiveArgs` 或 `execArgs`。会话继承配置的 `command`、`env`、`cwd`，由 adapter 添加协议参数。
 
 ```sh
+sn-cli profile check codex
 sn-cli session open --cwd "$PWD" codex
 # 从 JSON 的 session.id 取出 s_...；以下使用该 ID
 sn-cli session send --wait s_... "阅读项目，说明主要模块"
@@ -114,6 +117,12 @@ sn-cli session close s_...
 sn-cli session resume s_...
 sn-cli session list
 ```
+
+**恢复已有会话**时，使用创建会话时的 `SN_CLI_HOME`。如果当时用的是源码仓库，请在原仓库根目录执行以下步骤。
+
+1. 运行 `SN_CLI_HOME="$PWD" ./build/sn-cli session list`，找到原会话的 `id`、`profile` 和 `adapter`。
+2. 若 `configs/<profile>.json` 缺失，按原 ID 和 adapter 补回[通用配置](#按需添加通用配置)，沿用访问原生历史所需的环境设置。例如，`profile` 为 `codex` 时使用 `codex.json`。
+3. 确认原 worker 已退出、原生历史仍在后，运行 `SN_CLI_HOME="$PWD" ./build/sn-cli session resume <会话 ID>`。无需重新 `open` 或修改会话记录。
 
 每个会话拥有一个 Go worker 和一个 Agent 进程，后续 send 复用原生会话。`send` 默认返回 worker 的接收结果；`--wait` 输出 JSONL 事件直到任务终态。收到 `input.required` 后，在另一终端用 `session respond` 回答；不会自动批准。`attach` 观察结构化事件，Ctrl-C 只断开观察。详细命令、审批示例、状态与恢复边界见 [session 使用与契约](docs/session.md)。
 

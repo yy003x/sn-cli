@@ -110,27 +110,22 @@ func TestLoadAllowsUnreservedProfileIDs(t *testing.T) {
 }
 
 func TestSourceProfilesUseCurrentUnifiedProtocol(t *testing.T) {
-	files, err := filepath.Glob(
-		filepath.Join(reporoot.Root(t), "configs", "*.json"),
-	)
+	catalog, err := Load(filepath.Join(reporoot.Root(t), "configs"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	required := map[string]bool{"sn-llm.json": true}
-	for _, file := range files {
-		delete(required, filepath.Base(file))
-		entry, err := ReadEntry(filepath.Dir(file), strings.TrimSuffix(filepath.Base(file), ".json"))
-		if err != nil {
-			t.Fatalf("%s: %v", file, err)
-		}
-		if entry.Kind == KindCommand {
-			if err := command.CheckProfile(*entry.Command); err != nil {
-				t.Fatalf("%s: %v", file, err)
-			}
-		}
+	required := map[string]Kind{
+		"cc":      KindCommand,
+		"cx":      KindCommand,
+		"sn-code": KindLauncher,
 	}
-	if len(required) != 0 {
-		t.Fatalf("source profiles are missing required files: %v", required)
+	for id, want := range required {
+		entry, ok := catalog.Resolve(id)
+		if !ok {
+			t.Errorf("missing source profile %q", id)
+		} else if entry.Kind != want {
+			t.Errorf("source profile %q: got kind %q, want %q", id, entry.Kind, want)
+		}
 	}
 }
 

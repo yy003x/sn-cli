@@ -4,16 +4,7 @@
 
 ## 配置与职责
 
-```json
-{
-  "command": "pi",
-  "execArgs": ["--print"],
-  "session": {"adapter": "pi", "args": []}
-}
-```
-
-Codex 使用 `command: "codex"`、`execArgs: ["exec"]`、`session.adapter: "codex"`。
-profile ID 只是文件名，因此 `pi-work`、`codex-personal` 等配置都可独立使用。
+请先按 [README 的通用配置示例](../README.md#按需添加通用配置) 创建带 `session` 的配置。下文使用 `pi.json`。新建会话可以自选 profile ID，如 `pi-work`、`codex-personal`。恢复会话需要[沿用原 profile ID 和 adapter](../README.md#会话控制)。
 
 - `command`、`env`、`cwd` 沿用 profile；`open --cwd` 覆盖本次工作目录。
 - `session.args` 缺省为空，是协议进程的完整额外 argv；不继承普通启动三组参数，也不展开 shell 或环境变量。Pi 可在其中设置 `--model`、`--session-dir` 等；Codex 可使用 `-c` 配置参数。

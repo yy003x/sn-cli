@@ -1,5 +1,0 @@
-{
-  "command": "codex",
-  "execArgs": ["exec"],
-  "session": {"adapter": "codex", "args": []}
-}

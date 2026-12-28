@@ -1,5 +1,0 @@
-{
-  "command": "pi",
-  "execArgs": ["--print"],
-  "session": {"adapter": "pi", "args": []}
-}
