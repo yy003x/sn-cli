@@ -1,10 +1,6 @@
 {
   "type": "cli",
   "command": "codex",
-  "model": "gpt-6.1-sol",
-  "args": [
-    "--no-daemon"
-  ],
   "env": {
     "CODEX_HOME": "${HOME}/.codex-aip"
   }

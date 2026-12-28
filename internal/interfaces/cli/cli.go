@@ -30,6 +30,10 @@ func Run(args []string, stdout io.Writer) error {
 	}
 	dir := paths.ConfigDir
 	switch call.action {
+	case actionInstallHome:
+		// 安装器复用运行时的路径解析和软链接检查，首次安装时配置目录可以不存在。
+		_, err := fmt.Fprintln(stdout, paths.Home)
+		return err
 	case actionLaunch:
 		if call.dryRun {
 			return dryRun(dir, call, stdout)

@@ -20,13 +20,26 @@ SN_CLI_HOME="$PWD" ./build/sn-cli sn-code
 SN_CLI_HOME="$PWD" ./build/sn-cli exec sn-code -- "解释当前项目"
 ```
 
-仓内 configs 是可用示例，目标 AI 工具须独立安装。默认配置位置为 `~/.sn/configs/<id>.json`，可用 SN_CLI_HOME 指定。
+`make install` 将 `sn-cli` 和 `commit` 安装到 `~/.local/bin`，并在 `~/.sn/configs/` 下只补齐缺失的 `cc.json` 和 `cx.json`。重装或升级保留已有配置。`PREFIX` 控制命令安装前缀，设置 `SN_CLI_HOME` 后配置写入 `$SN_CLI_HOME/configs/`。
 
 ```sh
-make install                     # 安装 ~/.local/bin/sn-cli 与 ~/.local/bin/commit
+make install
 # make install PREFIX=/some/prefix
-mkdir -p ~/.sn/configs
-cp -n configs/*.json ~/.sn/configs/
+sn-cli profile list
+sn-cli profile check
+```
+
+两份默认配置分别指定工具的配置目录。安装器会为默认 `cx` 创建缺失的 `~/.codex-aip`，已有同版默认配置的用户也可通过重装补齐目录。`sn-cli cc` 启动 Claude Code 时还会设置 `TZ=Europe/London`（伦敦时区）。请单独安装对应工具，按需在工具中完成认证、选择模型和设置界面偏好。
+
+| 启动方式 | 工具 | 配置目录 |
+|---|---|---|
+| [`sn-cli cc`](configs/cc.json) | Claude Code（`claude`） | `CLAUDE_CONFIG_DIR=~/.claude-aip` |
+| [`sn-cli cx`](configs/cx.json) | Codex（`codex`） | `CODEX_HOME=~/.codex-aip` |
+
+其他配置可按需从源码仓库复制。例如，安装 `sn-code` 和 `claude` 示例后可执行以下命令。
+
+```sh
+cp -n configs/sn-code.json configs/claude.json "${SN_CLI_HOME:-$HOME/.sn}/configs/"
 sn-cli doctor sn-code
 sn-cli doctor --json sn-code
 sn-cli exec --dry-run sn-code -- "解释当前项目"
@@ -38,8 +51,8 @@ git diff | sn-cli exec claude -- "审核这些修改"
 ## 命令结构
 
 ```text
-sn-cli [--dry-run [--show-args]] <id> [--] [工具参数...]
-sn-cli exec [--dry-run [--show-args]] <id> [--] [工具参数或任务...]
+sn-cli [--dry-run [--show-args]] <id> [参数...]
+sn-cli exec [--dry-run [--show-args]] <id> [参数或任务...]
 sn-cli profile list
 sn-cli profile show <id>
 sn-cli profile check [id]
@@ -49,11 +62,16 @@ sn-cli --help
 sn-cli --version
 ```
 
-`<id>` 是配置文件名去掉 `.json` 后的 ID，不是内置的工具名称或文件路径。
-默认入口交互启动，`exec` 非交互执行；两者的 `--dry-run` 都只输出 JSON 启动预览。
-`--show-args` 必须与 `--dry-run` 一起使用。启动选项必须放在 ID 前，ID 后的所有参数都属于目标工具；紧跟 ID 的第一个可选 `--` 会被移除。
+`<id>` 是配置文件名去掉 `.json` 后的 ID。默认入口交互启动，`exec` 非交互执行。将 `--dry-run` 放在 ID 前可预览启动命令，配合 `--show-args` 可查看完整参数。
+
+ID 后的参数由配置类型决定。
+
+- **通用配置**（省略 `type`，如 `sn-code`）将参数原样传给目标工具。紧跟 ID 的可选分隔符 `--` 会被移除。
+- **命令配置**（`type=cli`，如 `cc`、`cx`）由 sn-cli 解析 `--model`、`--effort`、`--cwd` 和 `--prompt`，交互模式还支持 `--resume [会话 ID]`。提示词可作为单个参数传入。直接传入未支持的原生选项（如 `sn-cli cx --search`）会报错，添加 `--` 也不会开启参数透传。
 
 ```sh
+sn-cli cx --resume
+sn-cli exec --dry-run --show-args cc -- "解释当前项目"
 sn-cli --dry-run sn-code
 sn-cli exec --dry-run --show-args sn-code -- "解释当前项目"
 sn-cli exec --help              # sn-cli 的 exec 帮助，不读取配置
@@ -101,6 +119,8 @@ sn-cli session list
 
 ## 配置契约
 
+### 通用启动配置（省略 `type`）
+
 ```json
 {
   "command": "sn-code",
@@ -139,9 +159,11 @@ sn-cli 在 SN_CLI_HOME（默认 `~/.sn`）下只使用 `configs`、`sessions`、
 
 验证：`make check`；默认测试不调用 Provider。真实 Pi/Codex 初始化、Pi 扩展问答及显式模型测试入口见 [session 验证](docs/session.md#验证)。
 
-安装器使用同目录临时文件原子替换，只更新可验证为本产品的 Go 二进制和带 sn-cli 标记的 `commit` 脚本；拒绝覆盖其他命令和软链接，任一目标冲突时两个命令都不安装，保留全部用户配置。`make build && sh scripts/check-install.sh` 在临时目录验证首次安装、更新和冲突保护。
+安装器使用同目录临时文件原子替换命令，只更新可验证为本产品的 Go 二进制和带 sn-cli 标记的 `commit` 脚本。命令冲突时不会写入命令和配置。安装器与运行时使用相同的规则解析 `SN_CLI_HOME`，在 `state/` 暂存默认配置，避免干扰 `configs/` 的加载。主目录、`configs/`、`state/` 和默认配置文件均不能是软链接。`make build && sh scripts/check-install.sh` 在临时目录验证首次安装、更新和冲突保护。
 
-`make release VERSION=0.2.0` 生成 macOS/Linux × arm64/amd64 归档（含 `sn-cli`、`commit` 和 README）及 SHA-256 `checksums.txt`，输出到 `release/0.2.0/`。`VERSION=0.2.0 sh scripts/check-release.sh` 检查归档和本机可执行文件。下载归档先验证校验和，再安装其中的二进制。推送 `v*` 标签后工作流创建 GitHub draft release；本地构建不会提交、推送或发布。交叉构建不等于各平台真实执行验收。
+`make release VERSION=0.2.0` 生成 macOS/Linux × arm64/amd64 归档及 SHA-256 `checksums.txt`，输出到 `release/0.2.0/`。归档包含 `sn-cli`、`commit`、两份默认配置、`install.sh` 和 README。下载归档后先验证校验和，再解压并进入解压目录执行 `sh install.sh`，安装行为与 `make install` 相同。更新已有的 `sn-cli` 时需要 `go version -m` 校验命令归属。
+
+`VERSION=0.2.0 sh scripts/check-release.sh` 检查归档并在临时目录验证本机平台的安装。推送 `v*` 标签后工作流创建 GitHub draft release。本地构建不会提交、推送或发布。交叉构建不等于各平台真实执行验收。
 
 可选的双产品集成验证（仅依赖构建后的命令，不读取 sn-code 源码）：
 

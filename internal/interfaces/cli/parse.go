@@ -10,6 +10,7 @@ type action string
 const (
 	actionHelp         action = "help"
 	actionVersion      action = "version"
+	actionInstallHome  action = "__install-home"
 	actionLaunch       action = "launch"
 	actionProfileList  action = "profile-list"
 	actionProfileShow  action = "profile-show"
@@ -39,6 +40,11 @@ func parse(args []string) (invocation, error) {
 		return invocation{action: actionHelp, help: usage}, nil
 	}
 	switch args[0] {
+	case string(actionInstallHome):
+		if len(args) != 1 {
+			return invocation{}, fmt.Errorf("unexpected arguments for %s", actionInstallHome)
+		}
+		return invocation{action: actionInstallHome}, nil
 	case "--version":
 		if len(args) != 1 {
 			return invocation{}, fmt.Errorf("usage: sn-cli --version")

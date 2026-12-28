@@ -14,7 +14,14 @@ os=$(go env GOOS)
 arch=$(go env GOARCH)
 name="sn-cli-$version-$os-$arch"
 tar -xzf "$out/$name.tar.gz" -C "$test_root"
-HOME="$test_root" "$test_root/$name/sn-cli" --version | grep -F "$version"
-HOME="$test_root" "$test_root/$name/sn-cli" --help >/dev/null
-HOME="$test_root" "$test_root/$name/commit" --help >/dev/null
-printf '%s\n' 'Release checksums, four targets and native executable passed'
+export HOME="$test_root"
+unset SN_CLI_HOME PREFIX
+sh "$test_root/$name/install.sh"
+"$HOME/.local/bin/sn-cli" --version | grep -F "$version"
+"$HOME/.local/bin/sn-cli" --help >/dev/null
+"$HOME/.local/bin/commit" --help >/dev/null
+cmp "$root/configs/cc.json" "$HOME/.sn/configs/cc.json"
+cmp "$root/configs/cx.json" "$HOME/.sn/configs/cx.json"
+test -d "$HOME/.codex-aip"
+"$HOME/.local/bin/sn-cli" --json profile list >/dev/null
+printf '%s\n' 'Release checksums, four targets and native installation passed'
